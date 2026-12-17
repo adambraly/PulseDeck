@@ -4,6 +4,8 @@ PulseDeck is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and Vac
 
 The app uses Electron, React, and TypeScript. Videos stay on your computer. Live playback sends the control script to the manufacturer's service through its [HTTP API](https://developers.autoblow.com/). PulseDeck is an independent project with no affiliation with the manufacturer.
 
+**Device communication** · [What the API reports](docs/device-api.md) · [Example Ultra exchange](docs/examples/ultra-playback.json) · [Future local control design](docs/local-control.md)
+
 ## Device compatibility
 
 | Model | Controls in PulseDeck | Official links |

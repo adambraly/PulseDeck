@@ -1,0 +1,229 @@
+{
+  "example": "PulseDeck 1.5.0 | Ultra sync playback | synthetic data only",
+  "scope": "Request methods, paths and decoded bodies from the controller with a simulated service. All HTTP statuses, replies, tokens and times are invented. No network or device was used.",
+  "notes": "Only the main command sequence is shown. Authentication, multipart boundaries, background polling and the separate event feed are omitted. Times use milliseconds.",
+  "steps": [
+    {
+      "step": 1,
+      "method": "GET",
+      "path": "/autoblow/connected",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "connected": true,
+        "deviceType": "autoblow-ultra",
+        "cluster": "us-east-1.autoblowapi.com"
+      }
+    },
+    {
+      "step": 2,
+      "method": "GET",
+      "path": "/autoblow/info",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "deviceType": "autoblow-ultra",
+        "firmwareVersion": "example",
+        "firmwareStatus": "UP_TO_DATE"
+      }
+    },
+    {
+      "step": 3,
+      "method": "GET",
+      "path": "/autoblow/state",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "ONLINE_CONNECTED",
+        "motorTemperature": 31,
+        "syncScriptToken": "",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 4,
+      "method": "GET",
+      "path": "/autoblow/state",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "ONLINE_CONNECTED",
+        "motorTemperature": 31,
+        "syncScriptToken": "",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 5,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/upload-funscript",
+      "contentType": "multipart/form-data",
+      "body": {
+        "file": {
+          "name": "session.funscript",
+          "decodedJson": {
+            "actions": [
+              {
+                "at": 0,
+                "pos": 30
+              },
+              {
+                "at": 41000,
+                "pos": 30
+              },
+              {
+                "at": 42000,
+                "pos": 70
+              },
+              {
+                "at": 43000,
+                "pos": 30
+              },
+              {
+                "at": 90000,
+                "pos": 30
+              }
+            ]
+          }
+        }
+      },
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 6,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/loop",
+      "contentType": "application/json",
+      "body": {
+        "loop": false
+      },
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 7,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/offset",
+      "contentType": "application/json",
+      "body": {
+        "offsetTimeMs": 0
+      },
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 8,
+      "method": "GET",
+      "path": "/autoblow/state",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 9,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/start",
+      "contentType": "application/json",
+      "body": {
+        "startTimeMs": 0
+      },
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PLAYING",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 0,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 10,
+      "method": "GET",
+      "path": "/autoblow/state",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PLAYING",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 5200,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 11,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/start",
+      "contentType": "application/json",
+      "body": {
+        "startTimeMs": 42000
+      },
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PLAYING",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 42000,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 12,
+      "method": "PUT",
+      "path": "/autoblow/sync-script/stop",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 42400,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    },
+    {
+      "step": 13,
+      "method": "GET",
+      "path": "/autoblow/state",
+      "httpStatus": 200,
+      "simulatedReply": {
+        "operationalMode": "SYNC_SCRIPT_PAUSED",
+        "motorTemperature": 31,
+        "syncScriptToken": "SYNTHETIC-SCRIPT-A",
+        "syncScriptCurrentTime": 42400,
+        "syncScriptOffsetTime": 0,
+        "syncScriptLoop": false
+      }
+    }
+  ]
+}
