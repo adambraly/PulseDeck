@@ -21,6 +21,7 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react'
+import { PumpMeter } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
 import { duration, clock, clamp } from './engine.ts'
 import { asSeconds, fitEligible, showTime, tolerance } from './sync.ts'
@@ -234,7 +235,11 @@ export function Media({ d }: { d: Deck }) {
       >
         {full && (
           <div className="screen-status row">
-            <span>{d.device ? 'Device connected' : 'Simulation'}</span>
+            {d.pump ? (
+              <PumpMeter d={d} />
+            ) : (
+              <span>{d.device ? 'Device connected' : 'Simulation'}</span>
+            )}
             <StopButton on={() => void d.stop()} />
           </div>
         )}

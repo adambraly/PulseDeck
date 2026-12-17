@@ -17,7 +17,9 @@ import {
   RotateCcw,
   SquareActivity,
 } from 'lucide-react'
-import { defaults, sample, locate, clock, duration, models } from './engine.ts'
+import { defaults, sample, clock, duration, models } from './engine.ts'
+import { vacuumLabel } from './pressure.ts'
+import { VacuumLimit } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
 import { Dual, Range, Stats, Timebar, PlayButton, Phases, Cover } from './ui.tsx'
 import { Ribbon, accents } from './visuals.tsx'
@@ -95,27 +97,20 @@ function Status({ d }: { d: Deck }) {
     ],
     Math.max(0, at + d.limits.offset),
   )
-  const pressure = d.device?.pressure
-  const step = locate(d.plan, at)
-  const reading = d.pump
-    ? (pressure !== undefined
-        ? pressure.toFixed(1)
-        : d.playing && step.s.shape === 'Hold'
-          ? -step.s.level
-          : 0) + ' kPa'
-    : d.model === 'glide'
+  const reading =
+    d.model === 'glide'
       ? Math.min(100, Math.round(t.velocity / 6)) + '% speed'
       : Math.round(t.pos) + '% position'
   return (
     <div className="reading">
       <SquareActivity size={15} />
-      {d.pump && d.device ? 'Measured' : 'Preview'} · {reading}
+      Preview · {reading}
     </div>
   )
 }
 export function Dashboard({ d }: { d: Deck }) {
   const { plan, playing, at, go, device, limits, adjust } = d
-  const locked = d.locked || d.drivePlaying
+  const locked = d.locked || d.drivePlaying || (d.pump && d.mediaPlaying)
   const drive = d.now === 'drive',
     media = d.now === 'media',
     session = !media && !drive
@@ -271,7 +266,7 @@ export function Dashboard({ d }: { d: Deck }) {
           Session controls <span className="spacer" />
           <small>
             {d.pump
-              ? 'Pressure limit ' + limits.vacuum + ' kPa'
+              ? 'Vacuum limit ' + vacuumLabel(limits.vacuum)
               : limits.speed +
                 '% speed cap' +
                 (d.model === 'ultra' ? ' · ' + limits.low + '–' + limits.high + '% travel' : '')}
@@ -304,14 +299,7 @@ export function Dashboard({ d }: { d: Deck }) {
               </button>
             </div>
             {d.pump ? (
-              <Range
-                name="Vacuum limit"
-                disabled={locked}
-                value={limits.vacuum}
-                max={10}
-                unit=" kPa"
-                on={(vacuum) => adjust({ vacuum })}
-              />
+              <VacuumLimit d={d} />
             ) : (
               <Range
                 name="Speed limit"
@@ -341,9 +329,9 @@ export function Dashboard({ d }: { d: Deck }) {
               />
             )}
             <div className="apart control-foot">
-              <Status d={d} />
-              <button className="textbtn" disabled={locked} onClick={() => d.go(6)}>
-                Manual Drive <ArrowUpRight size={15} />
+              {d.pump ? <small>Holds use their own targets.</small> : <Status d={d} />}
+              <button className="textbtn" disabled={locked} onClick={() => d.go(d.pump ? 1 : 6)}>
+                {d.pump ? 'Edit holds' : 'Manual Drive'} <ArrowUpRight size={15} />
               </button>
             </div>
           </section>

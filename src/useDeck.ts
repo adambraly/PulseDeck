@@ -117,7 +117,8 @@ export function useDeck() {
     )
   const patch = (s: Partial<Saved>) => setData((d) => ({ ...d, ...s }))
   const adjust = (next: Partial<Limits>) => {
-    if (!playing && !drivePlaying && !busy && !warning) patch({ limits: { ...limits, ...next } })
+    if (!playing && !drivePlaying && !(pump && mediaPlaying) && !busy && !warning)
+      patch({ limits: { ...limits, ...next } })
   }
   const favorite = (id: string) =>
     patch({

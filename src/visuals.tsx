@@ -1,5 +1,6 @@
 import type { Model } from './engine.ts'
 import { useEffect, useRef } from 'react'
+import { MAX_VACUUM_KPA, inches, zone } from './pressure.ts'
 import { duration, intensity, locate, sample, type Plan } from './engine.ts'
 export const accents = ['#ff675f', '#a692ff', '#f66bba', '#4fd5cd', '#709bff', '#ffae64']
 const palette = [
@@ -123,7 +124,8 @@ export function Graph({ plan, at = 0 }: { plan: Plan; at?: number }) {
       { s, index, start } = locate(plan, t)
     const amount = plan.points
       ? sample(plan.points, t).pos
-      : intensity(s, (t - start) / Math.max(1, s.secs * 1000)) * (plan.pump ? 10 : 1)
+      : intensity(s, (t - start) / Math.max(1, s.secs * 1000)) *
+        (plan.pump ? 100 / MAX_VACUUM_KPA : 1)
     const y = Math.max(2, amount * 0.86)
     return (
       <rect
@@ -133,7 +135,7 @@ export function Graph({ plan, at = 0 }: { plan: Plan; at?: number }) {
         rx="1.5"
         y={96 - y}
         height={y}
-        fill={accents[index % 6]}
+        fill={plan.pump ? 'var(--zone-' + zone(inches(s.level)) + ')' : accents[index % 6]}
         opacity=".85"
       />
     )

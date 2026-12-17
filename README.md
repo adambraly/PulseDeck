@@ -16,7 +16,7 @@ The app uses Electron, React, and TypeScript. Videos stay on your computer. Live
 
 ## Getting started
 
-For a source checkout, see [Building from source](#building-from-source). For the portable Windows x64 build (v1.3), open `PulseDeck.exe` and keep its application folder intact. The build is unsigned. It starts in simulation with a sample session, private mode on and no live connection. No assistant account or subscription is required.
+For a source checkout, see [Building from source](#building-from-source). For the portable Windows x64 build (v1.4), open `PulseDeck.exe` and keep its application folder intact. The build is unsigned. It starts in simulation with a sample session, private mode on and no live connection. No assistant account or subscription is required.
 
 ## First run
 
@@ -50,6 +50,16 @@ Choose Start once. Changes to speed and travel then apply automatically. Fast ed
 
 Run timer defaults to off. With no timer the clock shows elapsed time. For a countdown, enable the timer before starting and choose 1–300 seconds within the session limit. Changing speed or area does not reset it. The timer runs on the computer. Losing the network, power to the computer or the app can leave the motor running. Keep the independent physical power control accessible.
 
+## VacuPump controls
+
+The vacuum monitor shows the measured vacuum, the device target, the highest hold in the selected session or script, and your vacuum limit. During simulation, only a preview target is shown and the measurement stays blank. Connected readings are requested once per second. Missing readings and readings at least three seconds old are marked unavailable. Network and firmware delays can affect updates. Check the device display directly.
+
+- **Vacuum limit** is an upper bound. It starts at zero for new profiles. Setting it does not start the pump or change an existing hold.
+- **Hold target** sets the vacuum requested for a particular phase. Edit it in Session studio. Choose Break to release vacuum. A target above your limit blocks playback. The confirmation shows the highest hold and your limit before a live start.
+- **Dial scale** uses the [device range](https://autoblow.com/product/vacupump/) of 0–17 inHg in 0.5 inHg steps. The green (0–6), yellow (6.5–10) and red (10.5–17) bands reflect the reported dial colors. These colors do not establish safe pressure levels.
+- **Existing projects** retain their exact kPa values even between dial steps. The display rounds these values to two decimal places. Editing a target or limit uses dial steps. A saved value of 5 kPa reads 1.48 inHg. The device API uses signed kPa, with vacuum below ambient sent as negative. Conversion uses the [NIST conventional unit](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8) of 3.386389 kPa per inHg.
+- The app uses the [VacuPump sync script API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). Its timing and physical response can differ from the pump’s manual mode.
+
 ## Connecting hardware
 
 The physical adapters are experimental. All development tests used mocked or simulated devices. Device timing, operating modes, button behavior, calibration, physical stopping and release have not been verified on real hardware.
@@ -60,7 +70,7 @@ The physical adapters are experimental. All development tests used mocked or sim
 - Esc or the Stop button requests a stop. Space toggles playback when focus is clear. Ctrl + Shift + Space requests a global stop while connected if registration succeeded. Check Settings for availability. Pause when changing playback limits. While a device is online, hardware buttons may rely on the event stream. Where supported, pause, mode and speed-down events are mapped to stop. A disconnected event stream cannot relay button presses.
 - Ultra uses position scripts. In limited mode, its adjustable range and speed limit constrain script points. Speed is relative to the documented maximum script rate, not a physical guarantee. Initial positioning, seeking, firmware behavior and network latency can differ from the preview. Watch the reported motor temperature in Settings.
 - VacuGlide 2 follows speed. With limits on, low rate segments below the documented stall region become stationary intervals. It does not support absolute position control.
-- VacuPump needs sync-capable firmware. It has a separate hold and release editor, a zero default vacuum limit and an app ceiling of 10 kPa below ambient. These software settings do not provide medical guidance. Only sync scripts are used. Other device modes may retain vacuum when stopped. Check actual pressure and both physical release methods. Never use the software as an emergency release.
+- VacuPump needs sync-capable firmware. It has a separate hold and release editor and a zero default vacuum limit. These software settings do not provide medical guidance. Only sync scripts are used. Other device modes may retain vacuum when stopped. Check actual pressure and both physical release methods. Never use the software as an emergency release.
 - Older models and simultaneous multi-device control are outside this build.
 
 ## Personal data

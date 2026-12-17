@@ -18,6 +18,8 @@ import {
   History,
   SlidersHorizontal,
 } from 'lucide-react'
+import { fromInches } from './pressure.ts'
+import { HoldInput } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
 import {
   clock,
@@ -64,7 +66,7 @@ function add(d: Deck) {
       theme: 0,
       pump: d.pump,
       phases: d.pump
-        ? [phase('Hold', 5, 1, 'Hold'), phase('Release', 10, 0, 'Break')]
+        ? [phase('Hold', 5, fromInches(0.5), 'Hold'), phase('Release', 10, 0, 'Break')]
         : [phase('Warm up', 60, 30, 'Rise')],
     },
     1,
@@ -177,7 +179,7 @@ export function Studio({ d }: { d: Deck }) {
           </div>
           <p>
             {pump
-              ? 'Set vacuum magnitude in kPa below ambient. Always end with a release (Break).'
+              ? 'Set holds in 0.5 inHg steps up to your vacuum limit. Older values stay unchanged until edited. End with a break to release vacuum.'
               : 'Intensity is a percentage of the speed limit. A break holds the current position.'}
           </p>
           <fieldset disabled={locked} className="phase-table">
@@ -186,7 +188,7 @@ export function Studio({ d }: { d: Deck }) {
               <span>Phase name</span>
               <span>Pattern</span>
               <span>Seconds</span>
-              <span>{pump ? 'kPa' : 'Intensity %'}</span>
+              <span>{pump ? 'Target (inHg)' : 'Intensity %'}</span>
               <span />
             </div>
             {plan.phases.map((s, i) => (
@@ -203,7 +205,10 @@ export function Studio({ d }: { d: Deck }) {
                   value={s.shape}
                   onChange={(e) => {
                     const shape = e.target.value as Shape
-                    edit(i, { shape, level: shape === 'Break' ? 0 : s.level || (pump ? 1 : 45) })
+                    edit(i, {
+                      shape,
+                      level: shape === 'Break' ? 0 : s.level || (pump ? fromInches(0.5) : 45),
+                    })
                   }}
                 >
                   {(pump ? ['Hold', 'Break'] : shapes).map((x) => (
@@ -223,19 +228,27 @@ export function Studio({ d }: { d: Deck }) {
                     if (!s.secs) edit(i, { secs: 1 })
                   }}
                 />
-                <input
-                  aria-label={'Intensity ' + (i + 1)}
-                  type="number"
-                  disabled={s.shape === 'Break'}
-                  min={0}
-                  max={pump ? 10 : 100}
-                  value={s.level}
-                  onChange={(e) =>
-                    edit(i, {
-                      level: Math.max(0, Math.min(pump ? 10 : 100, Math.floor(+e.target.value))),
-                    })
-                  }
-                />
+                {pump ? (
+                  s.shape === 'Hold' ? (
+                    <HoldInput index={i} level={s.level} on={(level) => edit(i, { level })} />
+                  ) : (
+                    <small className="release-label">Release</small>
+                  )
+                ) : (
+                  <input
+                    aria-label={'Intensity ' + (i + 1)}
+                    type="number"
+                    disabled={s.shape === 'Break'}
+                    min={0}
+                    max={100}
+                    value={s.level}
+                    onChange={(e) =>
+                      edit(i, {
+                        level: Math.max(0, Math.min(100, Math.floor(+e.target.value))),
+                      })
+                    }
+                  />
+                )}
                 <div className="row arrows">
                   <button
                     className="icon"
@@ -269,7 +282,12 @@ export function Studio({ d }: { d: Deck }) {
       )}
       {d.dialog === 'export' && (
         <Modal title="Export session" close={() => show('')}>
-          <p>Project files preserve editable phases. Device formats include your current limits.</p>
+          <p>
+            Project files preserve editable phases.{' '}
+            {pump
+              ? 'Projects and device exports use kPa internally. The editor displays inHg.'
+              : 'Device formats include your current limits.'}
+          </p>
           {['project', ...(pump ? ['exercises'] : ['funscript', 'csv'])].map((format) => (
             <button
               className="secondary full"

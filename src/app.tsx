@@ -28,6 +28,7 @@ import { models, clock, type Model } from './engine.ts'
 import { useDeck, pages, type Deck } from './useDeck.ts'
 import { Logo, DeviceArt } from './visuals.tsx'
 import { StopButton, Switch, Range, Modal } from './ui.tsx'
+import { PumpMeter, VacuumLimit } from './Pump.tsx'
 import { ManualDrive } from './ManualDrive.tsx'
 import { Dashboard } from './dashboard.tsx'
 import { Generator, Studio, Library } from './studio.tsx'
@@ -75,9 +76,7 @@ function Preferences({ d }: { d: Deck }) {
                 Status: dev.mode.replaceAll('_', ' ').toLowerCase(),
                 Firmware: dev.firmware,
                 'Global stop': dev.hotkey ? 'Ctrl + Shift + Space' : 'Unavailable',
-                ...(d.pump
-                  ? { Pressure: dev.pressure + ' kPa' }
-                  : { 'Button feed': dev.events ? 'Online' : 'Unavailable' }),
+                ...(!d.pump && { 'Button feed': dev.events ? 'Online' : 'Unavailable' }),
                 ...(dev.temp !== undefined ? { Motor: dev.temp + ' °C' } : {}),
               }).map(([k, v]) => (
                 <div key={k}>
@@ -168,14 +167,7 @@ function Preferences({ d }: { d: Deck }) {
             disabled={d.deviceLocked}
           />
           {d.pump ? (
-            <Range
-              name="Vacuum limit"
-              max={10}
-              value={d.limits.vacuum}
-              unit=" kPa"
-              on={(vacuum) => d.adjust({ vacuum })}
-              disabled={d.deviceLocked}
-            />
+            <VacuumLimit d={d} />
           ) : (
             <Range
               name="Speed limit"
@@ -187,11 +179,11 @@ function Preferences({ d }: { d: Deck }) {
           )}
           <p>
             {d.pump
-              ? 'A zero limit blocks holds. The limit is a magnitude below atmospheric pressure.'
+              ? 'Set hold targets in Session studio. A limit of zero blocks holds. The colors match the dial. They don’t indicate a safe pressure for you.'
               : d.model === 'glide'
                 ? 'VacuGlide uses speed only. Changes below 25 position units per second become still intervals.'
                 : 'Speed is a percentage of the documented script rate. Imported points are remapped to the selected range and rate.'}{' '}
-            Media Center has separate motion settings. Pressure limits always apply.
+            {!d.pump && 'Media Center has separate motion settings.'}
           </p>
         </section>
         <section className="panel stack">
@@ -342,6 +334,7 @@ function App() {
               </button>
             </div>
           )}
+          {d.pump && <PumpMeter d={d} />}
           <div hidden={current !== 6}>
             <ManualDrive
               key={[d.model, d.limits.low, d.limits.high, d.limits.minutes, d.limits.speed].join(
@@ -385,7 +378,7 @@ function App() {
           </p>
           <p>
             Import a .funscript, a two-column CSV (milliseconds, position) or an editable
-            .pulse.json project. PulseDeck 1.3
+            .pulse.json project. PulseDeck 1.4
           </p>
         </Modal>
       )}

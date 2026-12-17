@@ -100,6 +100,40 @@ async function run() {
   await win.getByText('Pressure check', { exact: true }).first().waitFor()
   assert.ok(await win.locator('.alert').isVisible())
   await click('Settings')
+  const cap = win.getByRole('slider', { name: 'Vacuum limit', exact: true })
+  assert.equal(await cap.inputValue(), '0')
+  assert.equal(await cap.getAttribute('step'), '0.5')
+  await cap.press('End')
+  assert.equal(await cap.inputValue(), '17')
+  assert.ok(await win.locator('.vacuum-control .zone-red').first().isVisible())
+  await cap.press('Home')
+  for (let i = 0; i < 10; i++) await cap.press('ArrowRight')
+  assert.equal(await cap.inputValue(), '5')
+  assert.equal(await win.locator('.pump-limit strong').first().innerText(), '5.0 inHg')
+  await snap('pump-settings')
+  await click('Session studio')
+  const hold = win.getByLabel('Hold target 2 inHg', { exact: true })
+  assert.equal(Number(await hold.inputValue()), 0.3)
+  assert.equal(await win.locator('.pump-measured strong').innerText(), '—')
+  await hold.fill('6.5')
+  await win.getByText(/exceeds the vacuum limit/).waitFor()
+  assert.equal(await hold.getAttribute('class'), 'zone-yellow')
+  await hold.fill('10.5')
+  assert.equal(await hold.getAttribute('class'), 'zone-red')
+  await hold.fill('17.5')
+  await win.getByText(/Choose a hold target/).waitFor()
+  await hold.fill('4.9')
+  await win.getByText(/Choose a hold target/).waitFor()
+  await hold.fill('5')
+  await hold.press('Tab')
+  assert.equal(await hold.getAttribute('class'), 'zone-green')
+  await win.getByRole('button', { name: 'Play session', exact: true }).waitFor()
+  await snap('pump-editor')
+  await click('Play session')
+  await win.getByLabel('Session position').fill('12000')
+  await win.locator('.pump-target strong').getByText('5.0 inHg').waitFor()
+  await win.keyboard.press('Escape')
+  await click('Settings')
   await click('VacuGlide 2')
   await click('Dashboard')
   await click('Manual Drive')
@@ -422,7 +456,70 @@ async function run() {
   await win.getByRole('button', { name: 'Disconnect' }).waitFor()
   await click('Forget token')
   await click('Disconnect')
+  await click('VacuPump')
+  await app.evaluate(({ dialog }) => {
+    const state = { operationalMode: 'IDLE', currentVacuumKpa: 0, targetVacuumKpa: 0 }
+    const info = {
+      deviceType: 'vacupump',
+      firmwareVersion: 'mock',
+      capabilities: [{ key: 'sync_script', value: '1' }],
+    }
+    globalThis.pumpProbe = { state }
+    dialog.showMessageBox = async (_, details) => {
+      globalThis.pumpProbe.confirm = details.detail
+      return { response: 1 }
+    }
+    globalThis.fetch = async (url, opts) => {
+      const route = new URL(url).pathname.split('/').pop()
+      if (opts.headers['x-device-token'] !== 'fake-pump') throw Error('Expected mock credential')
+      if (route === 'connected')
+        return Response.json({ ...info, connected: true, cluster: 'us-east-1.autoblowapi.com' })
+      if (route === 'info') return Response.json(info)
+      if (route === 'upload-exercises') {
+        globalThis.pumpProbe.exercises = JSON.parse(opts.body).exercises
+        Object.assign(state, { syncScriptToken: 'simulated', operationalMode: 'SYNC_PAUSED' })
+      }
+      if (route === 'start')
+        Object.assign(state, {
+          operationalMode: 'SYNC_PLAYING',
+          targetVacuumKpa: -16.931945,
+          currentVacuumKpa: -3.386389,
+        })
+      if (route === 'stop')
+        Object.assign(state, {
+          operationalMode: 'SYNC_PAUSED',
+          targetVacuumKpa: 0,
+          currentVacuumKpa: 0,
+        })
+      return Response.json(state)
+    }
+  })
+  await win.getByLabel('Device token').fill('fake-pump')
+  await click('Connect')
+  await win.getByRole('button', { name: 'Disconnect' }).waitFor()
+  await click('Session studio')
+  await hold.fill('5')
+  await click('Start device')
+  await win.getByRole('button', { name: 'Pause', exact: true }).waitFor()
+  const probe = await app.evaluate(() => globalThis.pumpProbe)
+  assert.equal(probe.exercises[1].vacuumKpa, -16.931945)
+  assert.ok(probe.confirm.includes('Highest hold target 5.0 inHg (green dial zone)'))
+  assert.ok(probe.confirm.includes('Vacuum limit 5.0 inHg'))
+  assert.equal(await win.locator('.pump-measured strong').innerText(), '1.00 inHg')
+  assert.equal(await win.locator('.pump-target strong').innerText(), '5.00 inHg')
+  await app.evaluate(() => {
+    globalThis.pumpProbe.state.currentVacuumKpa = -6.772778
+  })
+  await win.locator('.pump-measured strong').getByText('2.00 inHg').waitFor({ timeout: 2600 })
+  await snap('pump-monitor')
+  await click('Settings')
+  assert.ok(await cap.isDisabled())
+  await win.keyboard.press('Escape')
+  await win.locator('.pump-measured strong').getByText('0.00 inHg').waitFor()
+  await click('Disconnect')
+  await click('Autoblow AI Ultra')
   await click('Dashboard')
+  console.log('PASS: pump dial, limit, hold, upload, target vs measured, refresh and stop')
   console.log(
     'PASS: isolated mock transport, native confirmation, encrypted reconnect, stop, forget',
   )
@@ -444,6 +541,24 @@ async function run() {
   await click('Library')
   await click('Saved')
   await win.locator('.cover strong').filter({ hasText: 'Local check' }).first().waitFor()
+  await click('Settings')
+  await click('VacuPump')
+  assert.equal(await win.getByRole('slider', { name: 'Vacuum limit' }).inputValue(), '5')
+  const original = await win.evaluate(async () => (await window.pulse.load()).data)
+  assert.equal(original.limits.vacuum, 16.931945)
+  await win.evaluate(async (data) => {
+    data.limits.vacuum = 5
+    await window.pulse.save(data)
+  }, original)
+  await win.reload()
+  await win.locator('.hero h2').waitFor()
+  await click('Settings')
+  await click('VacuPump')
+  const legacy = win.getByRole('slider', { name: 'Vacuum limit' })
+  assert.equal(await legacy.inputValue(), '1.48')
+  assert.equal(await win.evaluate(async () => (await window.pulse.load()).data.limits.vacuum), 5)
+  await legacy.press('ArrowRight')
+  assert.equal(await legacy.inputValue(), '1.5')
   assert.deepEqual(errors, [])
   console.log(
     'PASS: simulation, controls, studio, export, library, generator, MCP configuration, three device modes, import, media, sizing, persistence',

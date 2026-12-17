@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { companion } from './companions.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
 import { Controller } from './controller.ts'
+import { peakVacuum, vacuumLabel, inches, zone } from '../src/pressure.ts'
 import {
   models,
   check,
@@ -299,9 +300,14 @@ async function init() {
       try {
         const pump = c.model === 'pump'
         const details = pump
-          ? 'Vacuum limit ' +
-            limits.vacuum +
-            ' kPa below ambient. Keep both physical release methods accessible.'
+          ? 'Highest hold target ' +
+            vacuumLabel(peakVacuum(plan)) +
+            ' (' +
+            zone(inches(peakVacuum(plan))) +
+            ' dial zone)' +
+            ' · Vacuum limit ' +
+            vacuumLabel(limits.vacuum) +
+            '. Keep both physical release methods accessible.'
           : original && videoMs !== undefined && plan.points
             ? 'Original motion. Dashboard limits do not apply. The script may use the full device speed and travel. Keep the physical power control accessible.'
             : 'Speed ceiling ' +

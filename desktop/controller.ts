@@ -10,6 +10,7 @@ import {
   type Plan,
 } from '../src/engine.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
+import { PUMP_POLL_MS, STALE_AFTER_MS } from '../src/pressure.ts'
 const routes = { ultra: 'autoblow', glide: 'vacuglide', pump: 'vacupump' }
 const types = { ultra: 'autoblow-ultra', glide: 'vacuglide', pump: 'vacupump' }
 const servers = new Set(
@@ -94,7 +95,10 @@ export class Controller {
       ...this.device,
       mode: state.operationalMode,
       temp: state.motorTemperature,
-      pressure: state.currentVacuumKpa,
+      pressure: Number.isFinite(state.currentVacuumKpa) ? state.currentVacuumKpa : undefined,
+      pressureTarget: Number.isFinite(state.targetVacuumKpa) ? state.targetVacuumKpa : undefined,
+      pressureAt:
+        this.model === 'pump' && Number.isFinite(state.currentVacuumKpa) ? Date.now() : undefined,
       position: state.syncScriptPositionMs ?? state.syncScriptCurrentTime,
     }
     return state
@@ -143,7 +147,7 @@ export class Controller {
     return this.device
   }
   watch() {
-    this.monitor = setInterval(() => void this.poll(), 3500)
+    this.monitor = setInterval(() => void this.poll(), this.model === 'pump' ? PUMP_POLL_MS : 3500)
     if (this.model !== 'pump') void this.events()
   }
   private async events() {
@@ -194,9 +198,17 @@ export class Controller {
     const ticket = this.ticket
     this.polling = true
     try {
-      const s = await this.request('state')
+      const s = await this.request(
+        'state',
+        undefined,
+        this.model === 'pump' ? STALE_AFTER_MS : undefined,
+      )
       if (ticket !== this.ticket) return
       this.read(s)
+      if (this.model === 'pump' && this.active && this.device.pressure === undefined) {
+        await this.stop('Pressure unavailable. Check the pump and release.').catch(() => {})
+        return
+      }
       if (
         this.active &&
         (this.manual
@@ -211,7 +223,13 @@ export class Controller {
       this.notify('state', this.device)
     } catch {
       if (ticket !== this.ticket) return
-      this.device.mode = 'UNREACHABLE'
+      this.device = {
+        ...this.device,
+        mode: 'UNREACHABLE',
+        pressure: undefined,
+        pressureTarget: undefined,
+        pressureAt: undefined,
+      }
       this.notify('state', this.device, 'Connection lost. Verify the device independently.')
       if (this.active) void this.stop('Connection interrupted.').catch(() => {})
     } finally {
@@ -348,7 +366,10 @@ export class Controller {
       this.read(state)
       check(this.idle(state.operationalMode), 'Device is busy or reporting an error.')
       if (this.model === 'pump')
-        check(Math.abs(state.currentVacuumKpa) < 1, 'Release vacuum before starting.')
+        check(
+          Number.isFinite(state.currentVacuumKpa) && Math.abs(state.currentVacuumKpa) < 1,
+          'Release vacuum and verify the reading before starting.',
+        )
       const key = JSON.stringify(data)
       if (
         !this.script ||
@@ -391,6 +412,11 @@ export class Controller {
           !ready.syncScriptLoop,
         'Playback changed. Start cancelled.',
       )
+      if (this.model === 'pump')
+        check(
+          Number.isFinite(ready.currentVacuumKpa) && Math.abs(ready.currentVacuumKpa) < 1,
+          'Verify release before starting.',
+        )
       this.deadline =
         performance.now() + (this.mediaEnd && !plan.pump ? 16777214 : limits.minutes * 60000)
       this.active = true
@@ -399,6 +425,8 @@ export class Controller {
       const playing = await this.pendingStart
       current()
       this.read(playing)
+      if (this.model === 'pump')
+        check(this.device.pressure !== undefined, 'Pump measurement unavailable. Verify release.')
       check(
         ['SYNC_SCRIPT_PLAYING', 'SYNC_PLAYING'].includes(playing.operationalMode) &&
           playing.syncScriptToken === this.script,
@@ -437,7 +465,10 @@ export class Controller {
             await new Promise((r) => setTimeout(r, 500))
             s = this.read(await this.request('state'))
           }
-          check(Math.abs(s.currentVacuumKpa) < 1, 'Vacuum release unconfirmed.')
+          check(
+            Number.isFinite(s.currentVacuumKpa) && Math.abs(s.currentVacuumKpa) < 1,
+            'Vacuum release unconfirmed.',
+          )
         }
         check(this.idle(s.operationalMode), 'Motion stop unconfirmed.')
       }

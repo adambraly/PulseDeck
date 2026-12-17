@@ -12,6 +12,15 @@ import {
   sample,
   validate,
 } from '../src/engine.ts'
+import {
+  fromInches,
+  inches,
+  validVacuum,
+  zone,
+  pressureReading,
+  STALE_AFTER_MS,
+  vacuumLabel,
+} from '../src/pressure.ts'
 import { Controller } from '../desktop/controller.ts'
 test('factory sessions and random sessions respect mechanical caps and precise timing', () => {
   let seed = 1
@@ -81,6 +90,87 @@ test('pump requires deliberate limit and release ending, rejects motion files', 
   assert.equal(exercises.at(-1).type, 'REST')
   assert.equal(exercises[1].vacuumKpa, -1)
 })
+test('VacuPump dial conversions, zones, personal limit and retained release', () => {
+  const template = factory.at(-1)
+  assert.equal(fromInches(0), 0)
+  assert.equal(fromInches(5), 16.931945)
+  assert.equal(fromInches(17), 57.568613)
+  assert.equal(defaults.vacuum, 0)
+  for (let i = 1; i <= 34; i++) {
+    const setting = i / 2
+    const kpa = fromInches(setting)
+    assert.equal(inches(kpa), setting)
+    assert.equal(validVacuum(kpa), true)
+    assert.equal(zone(setting), setting <= 6 ? 'green' : setting <= 10 ? 'yellow' : 'red')
+    const plan = {
+      ...template,
+      phases: [phase('Hold', 5, kpa, 'Hold'), phase('Release', 5, 0, 'Break')],
+    }
+    const result = compile(plan, { ...defaults, vacuum: kpa }, 'pump')
+    assert.equal(result.exercises[0].vacuumKpa, -kpa)
+    assert.deepEqual(result.exercises[1], { type: 'REST', durationMs: 5000 })
+    assert.throws(
+      () => compile(plan, { ...defaults, vacuum: fromInches(setting - 0.5) }, 'pump'),
+      /vacuum limit/,
+    )
+  }
+  for (const value of [NaN, Infinity, -1, 0.1, 1.25, 17.5, 18, null, '5']) {
+    assert.throws(() => fromInches(value))
+  }
+  for (const bad of [NaN, null, '5', Infinity, -10, 12, 60, 57.569]) {
+    assert.throws(() => compile(template, { ...defaults, vacuum: bad }, 'pump'))
+    assert.throws(() =>
+      compile(
+        { ...template, phases: [phase('x', 1, bad, 'Hold'), phase('r', 1, 0, 'Break')] },
+        { ...defaults, vacuum: fromInches(17) },
+        'pump',
+      ),
+    )
+  }
+})
+test('legacy whole-kPa limits and projects keep exact pressure even after import and export', () => {
+  for (let kpa = 1; kpa <= 10; kpa++) {
+    const plan = {
+      ...factory.at(-1),
+      phases: [phase('Test', 2, kpa, 'Hold'), phase('End', 3, 0, 'Break')],
+    }
+    const read = readPlan('legacy.pulse.json', JSON.stringify(plan))
+    const { exercises } = compile(read, { ...defaults, vacuum: kpa }, 'pump')
+    assert.equal(exercises[0].vacuumKpa, -kpa)
+  }
+  assert.equal(vacuumLabel(5), '1.48 inHg')
+  assert.equal(vacuumLabel(fromInches(5)), '5.0 inHg')
+})
+test('VacuPump sensor and target are distinct, signed and never replaced with a stale sample', () => {
+  const device = {
+    pressureAt: 1000,
+    pressure: -3.386389,
+    pressureTarget: -16.931945,
+    mode: 'SYNC_PLAYING',
+  }
+  assert.deepEqual(pressureReading(device, 1100), {
+    measured: '1.00 inHg',
+    target: '5.00 inHg',
+    fresh: true,
+  })
+  assert.equal(
+    pressureReading({ ...device, pressure: 1 }, 1100).measured,
+    '0.30 inHg above ambient',
+  )
+  assert.equal(
+    pressureReading({ ...device, pressureTarget: undefined }, 1100).target,
+    'Unavailable',
+  )
+  for (const [reading, now] of [
+    [device, 1000 + STALE_AFTER_MS],
+    [{ ...device, mode: 'UNREACHABLE' }, 1500],
+    [{ ...device, pressureAt: undefined }, 1100],
+    [{ ...device, pressure: NaN }, 1100],
+  ]) {
+    assert.equal(pressureReading(reading, now).measured, 'Unavailable')
+    assert.equal(pressureReading(reading, now).fresh, false)
+  }
+})
 function mock(model = 'ultra', override = {}) {
   const log = [],
     events = [],
@@ -135,6 +225,43 @@ for (const model of ['ultra', 'glide', 'pump'])
     assert.equal(log.filter((x) => x.startsWith('upload')).length, 1)
     assert.equal(log.filter((x) => x === 'start').length, 2)
   })
+test('missing pressure can never be treated as a zero reading when connecting, starting or stopping', async (t) => {
+  const { c, state, log } = mock('pump')
+  t.after(() => c.close())
+  state.currentVacuumKpa = null
+  await assert.rejects(c.connect(), /Release/)
+  state.currentVacuumKpa = 0
+  await c.connect()
+  const start = () => c.start(factory.at(-1), { ...defaults, vacuum: 1 }, 0)
+  state.currentVacuumKpa = null
+  await assert.rejects(start(), /Release/)
+  assert.ok(!log.includes('start'))
+  state.currentVacuumKpa = 0
+  await start()
+  state.currentVacuumKpa = null
+  await assert.rejects(c.stop(), /Release unconfirmed/)
+  assert.ok(c.uncertain)
+  state.currentVacuumKpa = 0
+  await c.stop()
+  assert.equal(c.uncertain, false)
+})
+test('pump monitor updates readings and requests a stop if the measured pressure disappears', async (t) => {
+  const { c, state, log } = mock('pump')
+  t.after(() => c.close())
+  await c.connect()
+  await c.start(factory.at(-1), { ...defaults, vacuum: 1 }, 0)
+  state.currentVacuumKpa = -0.9
+  state.targetVacuumKpa = -1
+  await c.poll()
+  assert.equal(c.device.pressure, -0.9)
+  assert.equal(c.device.pressureTarget, -1)
+  assert.ok(c.device.pressureAt)
+  state.currentVacuumKpa = null
+  await c.poll()
+  assert.equal(c.active, false)
+  assert.ok(log.includes('stop'))
+  assert.equal(c.uncertain, true)
+})
 test('unexpected hosts and model mismatch are blocked before sending credentials again', async () => {
   for (const [cluster, deviceType] of [
     ['evil.test', 'autoblow-ultra'],

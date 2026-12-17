@@ -1,3 +1,4 @@
+import { validVacuum, MAX_INHG, vacuumLabel } from './pressure.ts'
 export const models = { ultra: 'Autoblow AI Ultra', glide: 'VacuGlide 2', pump: 'VacuPump' }
 export type Model = keyof typeof models
 export type Shape = 'Steady' | 'Rise' | 'Wave' | 'Fall' | 'Pulse' | 'Break' | 'Hold'
@@ -26,6 +27,8 @@ export type Device = {
   mode: string
   temp?: number
   pressure?: number
+  pressureTarget?: number
+  pressureAt?: number
   position?: number
   events: boolean
   hotkey: boolean
@@ -141,7 +144,10 @@ export function checkLimits(l: Limits) {
   int(l.high, l.low + 10, 100, 'End')
   int(l.minutes, 1, 120, 'Time limit')
   int(l.offset, -2000, 2000, 'Offset')
-  int(l.vacuum, 0, 10, 'Vacuum limit')
+  check(
+    validVacuum(l.vacuum),
+    'Choose a vacuum limit from 0 to ' + MAX_INHG + ' inHg in 0.5 steps.',
+  )
 }
 export function validate(p: Plan) {
   check(
@@ -185,7 +191,14 @@ export function validate(p: Plan) {
         (p.pump ? ['Hold', 'Break'] : shapes).includes(s.shape),
         'Invalid phase for this device.',
       )
-      int(s.level, 0, p.pump ? 10 : 100, p.pump ? 'Vacuum magnitude' : 'Intensity')
+      if (p.pump) {
+        check(
+          validVacuum(s.level) && (s.shape !== 'Hold' || s.level > 0),
+          'Choose a hold target from 0.5 to ' +
+            MAX_INHG +
+            ' inHg in 0.5 steps. Use Break for zero.',
+        )
+      } else int(s.level, 0, 100, 'Intensity')
     }
   }
   check(duration(p) <= 16777214, 'Session exceeds device timeline limit.')
@@ -313,7 +326,13 @@ export function compile(p: Plan, l: Limits, model: Model, mediaEnd?: number) {
         if (s.shape === 'Break') return { type: 'REST', durationMs: s.secs * 1000 }
         check(
           s.level > 0 && s.level <= l.vacuum,
-          'Set an explicit vacuum limit in Settings before playback. Check each hold against it.',
+          l.vacuum === 0
+            ? 'Set a vacuum limit in Settings to enable holds.'
+            : 'Hold target ' +
+                vacuumLabel(s.level) +
+                ' exceeds the vacuum limit of ' +
+                vacuumLabel(l.vacuum) +
+                '. Review the routine before playback.',
         )
         return { type: 'HOLD', durationMs: s.secs * 1000, vacuumKpa: -s.level }
       }),
