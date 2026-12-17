@@ -119,11 +119,14 @@ export function Dashboard({ d }: { d: Deck }) {
   const elapsed = d.now ? d.nowAt : at
   const total = d.now ? d.nowEnd : duration(plan)
   const title = d.now ? d.nowTitle : plan.title
-  const manualText = d.applied
-    ? d.applied.speed +
-      '% speed' +
-      (d.model === 'ultra' ? ' · ' + d.applied.low + '–' + d.applied.high + '% travel' : '')
-    : 'Speed & travel'
+  const manualText =
+    d.applied && 'targetInHg' in d.applied
+      ? d.applied.targetInHg.toFixed(1) + ' inHg target'
+      : d.applied
+        ? d.applied.speed +
+          '% speed' +
+          (d.model === 'ultra' ? ' · ' + d.applied.low + '–' + d.applied.high + '% travel' : '')
+        : 'Speed & travel'
   const state = d.owner ? (d.device ? 'Live' : 'Playing') : d.now ? 'Paused' : 'Ready'
   const mode = drive ? 'Manual Drive' : media ? 'Media Center' : 'Session studio'
   const cards = [
@@ -142,10 +145,10 @@ export function Dashboard({ d }: { d: Deck }) {
       page: 6,
       name: 'Manual Drive',
       icon: Gauge,
-      detail: d.pump
-        ? 'Use pressure editor'
-        : drive
-          ? manualText
+      detail: drive
+        ? manualText
+        : d.pump
+          ? 'Hold a vacuum target'
           : d.model === 'ultra'
             ? 'Speed & travel'
             : 'Motor speed',
@@ -201,7 +204,7 @@ export function Dashboard({ d }: { d: Deck }) {
           {drive ? (
             <button className="primary" onClick={() => void d.stop()}>
               <Square size={14} fill="currentColor" />
-              End run
+              {d.pump ? 'Release & stop' : 'End run'}
             </button>
           ) : (
             <Transport d={d} mode={media ? 'media' : 'session'} />
@@ -330,8 +333,8 @@ export function Dashboard({ d }: { d: Deck }) {
             )}
             <div className="apart control-foot">
               {d.pump ? <small>Holds use their own targets.</small> : <Status d={d} />}
-              <button className="textbtn" disabled={locked} onClick={() => d.go(d.pump ? 1 : 6)}>
-                {d.pump ? 'Edit holds' : 'Manual Drive'} <ArrowUpRight size={15} />
+              <button className="textbtn" disabled={locked} onClick={() => d.go(6)}>
+                Manual Drive <ArrowUpRight size={15} />
               </button>
             </div>
           </section>

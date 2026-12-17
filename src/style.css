@@ -1872,3 +1872,54 @@ main:has(.player.fullscreen) {
     font-size: 11px;
   }
 }
+.hold-panel {
+  gap: 17px;
+  background:
+    radial-gradient(
+      ellipse at 50% 0,
+      color-mix(in srgb, var(--band) 7%, transparent),
+      transparent 68%
+    ),
+    var(--panel);
+}
+.hold-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hold-stepper span {
+  color: var(--muted);
+  font-weight: 500;
+}
+.hold-stepper strong {
+  color: var(--band);
+  font:
+    750 clamp(32px, 3.7vw, 52px) Manrope,
+    Inter,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.hold-stepper button {
+  width: 42px;
+  padding: 0;
+  border-radius: 50%;
+}
+.hold-stepper svg {
+  width: 18px;
+  height: 18px;
+}
+.hold-control {
+  --accent: var(--band);
+  gap: 5px;
+}
+.hold-control input::-webkit-slider-thumb {
+  background: var(--band);
+  box-shadow: 0 0 0 5px #ffffff0b;
+}
+.hold-panel .vacuum-control {
+  padding-top: 17px;
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+}

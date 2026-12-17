@@ -22,6 +22,14 @@ export function fromInches(value: number) {
   return Number((value * KPA_PER_INHG).toFixed(7))
 }
 export const MAX_VACUUM_KPA = fromInches(MAX_INHG)
+export function manualCeiling(kpa: number) {
+  if (!validVacuum(kpa)) return 0
+  let value = MAX_INHG
+  while (value && fromInches(value) > kpa) value -= STEP_INHG
+  return value
+}
+export const pumpSyncIssue =
+  'This firmware supports Manual Drive only. Script playback needs sync-capable firmware.'
 // v1.3 plans and limits were stored as whole kPa. Keep their exact original values.
 export function legacyPressure(kpa: number) {
   return Number.isInteger(kpa) && kpa >= 1 && kpa <= 10

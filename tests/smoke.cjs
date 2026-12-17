@@ -105,12 +105,36 @@ async function run() {
   assert.equal(await cap.getAttribute('step'), '0.5')
   await cap.press('End')
   assert.equal(await cap.inputValue(), '17')
-  assert.ok(await win.locator('.vacuum-control .zone-red').first().isVisible())
+  assert.ok(await win.locator('.vacuum-control .zone-red:visible').first().isVisible())
   await cap.press('Home')
   for (let i = 0; i < 10; i++) await cap.press('ArrowRight')
   assert.equal(await cap.inputValue(), '5')
   assert.equal(await win.locator('.pump-limit strong').first().innerText(), '5.0 inHg')
   await snap('pump-settings')
+  await click('Manual Drive')
+  const target = win.getByRole('slider', { name: 'Vacuum target', exact: true })
+  assert.equal(await win.getByRole('button', { name: 'Open pressure editor' }).count(), 0)
+  assert.equal(await target.inputValue(), '0')
+  assert.ok(await win.getByRole('button', { name: 'Start simulation' }).isDisabled())
+  await cap.press('Home')
+  assert.ok(await target.isDisabled())
+  for (let i = 0; i < 10; i++) await cap.press('ArrowRight')
+  assert.equal(await target.getAttribute('max'), '5')
+  await target.fill('2')
+  await click('Start simulation')
+  assert.equal(
+    await win.getByRole('switch', { name: 'Run timer' }).getAttribute('aria-checked'),
+    'false',
+  )
+  await click('Increase vacuum target')
+  await win.locator('.pump-target strong').getByText('2.5 inHg').waitFor()
+  await snap('manual-pump')
+  await click('Dashboard')
+  await win.locator('.hero .stats').filter({ hasText: '2.5 inHg target' }).waitFor()
+  await click('Open controls')
+  await target.press('Home')
+  await win.getByRole('button', { name: 'Start simulation' }).waitFor()
+  assert.equal(await target.inputValue(), '0')
   await click('Session studio')
   const hold = win.getByLabel('Hold target 2 inHg', { exact: true })
   assert.equal(Number(await hold.inputValue()), 0.3)
@@ -464,14 +488,29 @@ async function run() {
       firmwareVersion: 'mock',
       capabilities: [{ key: 'sync_script', value: '1' }],
     }
-    globalThis.pumpProbe = { state }
+    globalThis.pumpProbe = { state, calls: [], allowed: true }
     dialog.showMessageBox = async (_, details) => {
       globalThis.pumpProbe.confirm = details.detail
-      return { response: 1 }
+      return { response: globalThis.pumpProbe.allowed ? 1 : 0 }
     }
     globalThis.fetch = async (url, opts) => {
       const route = new URL(url).pathname.split('/').pop()
       if (opts.headers['x-device-token'] !== 'fake-pump') throw Error('Expected mock credential')
+      const endpoint = new URL(url).pathname.split('/vacupump/')[1]
+      if (opts.method === 'PUT') globalThis.pumpProbe.calls.push(endpoint)
+      if (endpoint.startsWith('manual/')) {
+        if (route === 'target') {
+          state.targetVacuumKpa = JSON.parse(opts.body).targetVacuumKpa
+          if (state.operationalMode === 'MANUAL') state.currentVacuumKpa = state.targetVacuumKpa
+        }
+        if (route === 'start')
+          Object.assign(state, {
+            operationalMode: 'MANUAL',
+            currentVacuumKpa: state.targetVacuumKpa,
+          })
+        if (route === 'stop') state.operationalMode = 'IDLE'
+        return Response.json(state)
+      }
       if (route === 'connected')
         return Response.json({ ...info, connected: true, cluster: 'us-east-1.autoblowapi.com' })
       if (route === 'info') return Response.json(info)
@@ -497,12 +536,70 @@ async function run() {
   await win.getByLabel('Device token').fill('fake-pump')
   await click('Connect')
   await win.getByRole('button', { name: 'Disconnect' }).waitFor()
+  await click('Manual Drive')
+  await target.fill('3')
+  await app.evaluate(() => {
+    globalThis.pumpProbe.allowed = false
+  })
+  await click('Start hold')
+  await win.getByText('Start cancelled.', { exact: true }).waitFor()
+  assert.deepEqual(await app.evaluate(() => globalThis.pumpProbe.calls), [])
+  await app.evaluate(() => {
+    globalThis.pumpProbe.allowed = true
+  })
+  await click('Start hold')
+  await win.getByRole('button', { name: 'Release & stop' }).waitFor()
+  assert.ok(await cap.isDisabled())
+  assert.ok(await app.evaluate(() => globalThis.pumpProbe.confirm.includes('Timer off')))
+  await target.fill('3.5')
+  await win.locator('.pump-target strong').getByText('3.50 inHg').waitFor()
+  await snap('manual-pump-small')
+  await click('Media center')
+  await click('Dashboard')
+  await win.locator('.hero .stats').filter({ hasText: '3.5 inHg target' }).waitFor()
+  assert.deepEqual(await app.evaluate(() => globalThis.pumpProbe.calls), [
+    'manual/target',
+    'manual/start',
+    'manual/target',
+  ])
+  await click('Release & stop')
+  await win.locator('.pump-measured strong').getByText('0.00 inHg').waitFor()
+  assert.deepEqual(await app.evaluate(() => globalThis.pumpProbe.calls.slice(-2)), [
+    'manual/target',
+    'manual/stop',
+  ])
+  await click('Manual Drive')
+  await target.fill('2')
+  await click('Start hold')
+  await win.getByRole('button', { name: 'Release & stop' }).waitFor()
+  await win.keyboard.press('Escape')
+  await win.locator('.pump-measured strong').getByText('0.00 inHg').waitFor()
+  assert.equal(await target.inputValue(), '0')
+  await target.fill('1')
+  await click('Start hold')
+  await win.getByRole('button', { name: 'Release & stop' }).waitFor()
   await click('Session studio')
   await hold.fill('5')
+  await app.evaluate(({ BrowserWindow }) => {
+    const web = BrowserWindow.getAllWindows()[0].webContents
+    const send = web.send.bind(web)
+    web.send = (channel, ...args) => {
+      if (channel === 'notice' && args[0] === 'handoff') {
+        web.send = send
+        setTimeout(() => send(channel, ...args), 125)
+      } else send(channel, ...args)
+    }
+  })
   await click('Start device')
+  await win.waitForTimeout(300)
   await win.getByRole('button', { name: 'Pause', exact: true }).waitFor()
   const probe = await app.evaluate(() => globalThis.pumpProbe)
   assert.equal(probe.exercises[1].vacuumKpa, -16.931945)
+  assert.ok(
+    probe.calls.lastIndexOf('manual/stop') < probe.calls.indexOf('sync-script/upload-exercises'),
+  )
+  assert.equal(probe.calls.filter((route) => route === 'manual/stop').length, 3)
+  console.log('PASS: native pump hold, live edits, zero, Escape, navigation and mode handoff')
   assert.ok(probe.confirm.includes('Highest hold target 5.0 inHg (green dial zone)'))
   assert.ok(probe.confirm.includes('Vacuum limit 5.0 inHg'))
   assert.equal(await win.locator('.pump-measured strong').innerText(), '1.00 inHg')

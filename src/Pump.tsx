@@ -119,6 +119,7 @@ export function PumpMeter({ d }: { d: Deck }) {
     return () => window.clearTimeout(timer)
   }, [stamp])
   const sensor = device ? pressureReading(device, Date.now()) : undefined
+  const manual = d.drivePlaying || (!d.owner && d.page === 6) || !!device?.releasing
   const media = d.mediaPlaying || (!d.owner && d.inMedia)
   const plan = media ? d.playlist.item?.link?.plan : d.plan
   const at = media ? d.playlist.at : d.at
@@ -131,6 +132,11 @@ export function PumpMeter({ d }: { d: Deck }) {
         : 'Unset'
       : 'Release'
   const peak = plan?.pump ? peakVacuum(plan) : undefined
+  const manualTarget = d.pumpTarget.toFixed(1) + ' inHg'
+  const applied =
+    d.drivePlaying && d.applied && 'targetInHg' in d.applied
+      ? d.applied.targetInHg.toFixed(1) + ' inHg'
+      : 'Idle'
   return (
     <section className="pump-meter" aria-label="Vacuum monitor">
       <div className="pump-title">
@@ -154,12 +160,22 @@ export function PumpMeter({ d }: { d: Deck }) {
       </div>
       <div className="pump-target">
         <small>{device ? 'Device target' : 'Preview target'}</small>
-        <strong>{sensor?.target ?? preview}</strong>
+        <strong>{sensor?.target ?? (manual ? applied : preview)}</strong>
       </div>
       <div>
-        <small>{media ? 'Script peak' : 'Session peak'}</small>
-        <strong className={peak ? 'zone-' + zone(inches(peak)) : ''}>
-          {peak === undefined ? '—' : vacuumLabel(peak)}
+        <small>{manual ? 'Manual setting' : media ? 'Script peak' : 'Session peak'}</small>
+        <strong
+          className={
+            manual ? 'zone-' + zone(d.pumpTarget) : peak ? 'zone-' + zone(inches(peak)) : ''
+          }
+        >
+          {manual
+            ? device?.releasing
+              ? 'Releasing…'
+              : manualTarget
+            : peak === undefined
+              ? '—'
+              : vacuumLabel(peak)}
         </strong>
       </div>
       <div className={'pump-limit zone-' + zone(inches(d.limits.vacuum))}>

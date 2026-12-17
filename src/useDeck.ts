@@ -1,3 +1,4 @@
+import { manualCeiling, pumpSyncIssue } from './pressure.ts'
 import { usePlaylist } from './usePlaylist.ts'
 import { seekVideo, checkLength, blockReason, compilePlayback, readPlan } from './sync.ts'
 import { useState, useRef, useEffect, useMemo } from 'react'
@@ -39,7 +40,7 @@ declare global {
       companion: (
         file: File,
       ) => Promise<{ name: string; text: string } | { problem: string } | null>
-      stop: () => Promise<void>
+      stop: () => Promise<Device | undefined>
       fullscreen: (enabled: boolean) => Promise<boolean>
       heartbeat: () => void
       listen: (fn: (type: string, device: Device, message?: string) => void) => void
@@ -88,6 +89,7 @@ export function useDeck() {
     [dialog, show] = useState('')
   const ui = useRef({
     epoch: 0,
+    sequence: 0,
     owner: null as Mode | null,
     updating: false,
     busy: false,
@@ -102,6 +104,12 @@ export function useDeck() {
   })
   const u = ui.current,
     delay = useRef(0)
+  function observe(next: Device) {
+    if (next.sequence !== undefined && next.sequence <= u.sequence) return false
+    if (next.sequence !== undefined) u.sequence = next.sequence
+    setDevice(next)
+    return true
+  }
   const pump = model === 'pump',
     limits = data.limits
   const list = [...data.plans, ...factory].filter((p) => !!p.pump === pump)
@@ -116,9 +124,12 @@ export function useDeck() {
         'Operation failed.',
     )
   const patch = (s: Partial<Saved>) => setData((d) => ({ ...d, ...s }))
+  const [pumpTarget, setPumpTarget] = useState(0)
   const adjust = (next: Partial<Limits>) => {
-    if (!playing && !drivePlaying && !(pump && mediaPlaying) && !busy && !warning)
+    if (!playing && !drivePlaying && !(pump && mediaPlaying) && !busy && !warning) {
+      if (next.vacuum !== undefined && pumpTarget > manualCeiling(next.vacuum)) setPumpTarget(0)
       patch({ limits: { ...limits, ...next } })
+    }
   }
   const favorite = (id: string) =>
     patch({
@@ -162,22 +173,24 @@ export function useDeck() {
           },
     [pump, limits, playlist.offset, mediaOptions],
   )
+  const manualOnly = pump && device?.pumpSync === false
   const prepared = useMemo(() => {
+    if (manualOnly) return { issue: pumpSyncIssue }
     try {
       return { payload: compile(plan, limits, model), issue: '' }
     } catch (e) {
       return { issue: (e as Error).message }
     }
-  }, [plan, limits, model])
+  }, [plan, limits, model, manualOnly])
   const mediaPrepared = useMemo(() => {
-    const issue = blockReason(clip, pump)
+    const issue = manualOnly ? pumpSyncIssue : blockReason(clip, pump)
     if (issue || !track) return { issue }
     try {
       return { payload: compilePlayback(track, mediaLimits, model, mediaEnd, original), issue: '' }
     } catch (e) {
       return { issue: (e as Error).message }
     }
-  }, [clip, pump, track, mediaLimits, model, mediaEnd, original])
+  }, [clip, pump, track, mediaLimits, model, mediaEnd, original, manualOnly])
   const locked = playing || busy || !!warning
   const mediaLocked = mediaPlaying || busy || !!warning || playlist.loading
   const deviceLocked = !!owner || busy || !!warning || playlist.loading
@@ -224,6 +237,7 @@ export function useDeck() {
     u.seeking = false
     setSeeking(false)
     if (old === 'media') media.current?.pause()
+    if (old === 'drive') setPumpTarget(0)
     if (old === 'drive' || reset) {
       setTime(old, 0)
       if (old === 'session') record()
@@ -248,6 +262,7 @@ export function useDeck() {
     if (old) release(reset)
     else if (reset) {
       const target = paused ?? (inMedia ? 'media' : page === 6 ? 'drive' : 'session')
+      if (target === 'drive') setPumpTarget(0)
       if (target === 'session') clear()
       else setTime(target, 0)
       if (target === 'media' && media.current?.readyState) media.current.currentTime = 0
@@ -257,7 +272,8 @@ export function useDeck() {
       u.stop = true
       mark(true)
       try {
-        await api.stop()
+        const stopped = await api.stop()
+        if (stopped && u.live) observe(stopped)
         setWarning('')
       } catch (e) {
         fail(e)
@@ -277,13 +293,16 @@ export function useDeck() {
     if (update) {
       u.updating = true
       setUpdating(true)
-    } else mark(true)
+    } else {
+      note('')
+      mark(true)
+    }
     try {
       validateDrive(settings, limits, model)
       if (u.live) {
         const status = await api.drive(settings, update ? undefined : limits)
         if (ticket !== u.epoch) return
-        setDevice(status)
+        observe(status)
       }
       if (!update) begin('drive', 0)
       setApplied(settings)
@@ -335,7 +354,7 @@ export function useDeck() {
         )
         if (ticket !== u.epoch) return
         started = true
-        setDevice(d)
+        observe(d)
       }
       release()
       if (isMedia && video) await startVideo(video)
@@ -397,7 +416,7 @@ export function useDeck() {
       if (u.live) {
         const d = await api.seek(target)
         if (ticket !== u.epoch) return
-        setDevice(d)
+        observe(d)
       }
       setTime('media', target)
       u.base = target
@@ -496,6 +515,7 @@ export function useDeck() {
       clear()
       setPlan(m === 'pump' ? factory.at(-1)! : factory[0])
     }
+    setPumpTarget(0)
     setModel(m)
   }
   async function connect(token: string, keep: boolean) {
@@ -505,8 +525,9 @@ export function useDeck() {
     try {
       const d = await api.link(model, token.trim(), keep)
       clear()
+      setPumpTarget(0)
       u.live = true
-      setDevice(d)
+      observe(d)
       if (keep) setRemembered([...new Set([...remembered, model])])
       note('Connected. Each live start requires confirmation.')
     } catch (e) {
@@ -522,6 +543,7 @@ export function useDeck() {
     try {
       await api.unlink()
       clear()
+      setPumpTarget(0)
       u.live = false
       setDevice(null)
       setWarning('')
@@ -551,8 +573,7 @@ export function useDeck() {
     api.heartbeat()
     const ping = setInterval(() => api.heartbeat(), 1000)
     api.listen((type, d, message) => {
-      if (!u.live) return
-      setDevice(d)
+      if (!u.live || !observe(d)) return
       if (type === 'handoff') {
         action.current.release()
         return
@@ -666,6 +687,8 @@ export function useDeck() {
     nowPage,
     driveAt,
     drivePlaying,
+    pumpTarget,
+    setPumpTarget,
     mediaPlaying,
     mediaLocked,
     deviceLocked,

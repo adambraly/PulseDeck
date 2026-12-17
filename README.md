@@ -10,13 +10,13 @@ The app uses Electron, React, and TypeScript. Videos stay on your computer. Live
 | --- | --- | --- |
 | **Autoblow AI Ultra** | Position scripts, live seeking, adjustable motor speed and travel range | [Wi-Fi setup](https://autoblowme.com/autoblow-ultra/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) |
 | **VacuGlide 2** | Speed control, timed scripts and live seeking. Absolute positioning is unavailable. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
-| **VacuPump** | Timed pressure holds and releases with compatible firmware. Pause before seeking. | [Wi-Fi setup](https://autoblowme.com/vacupump/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacupump/) · [Release controls](https://autoblowme.com/vacupump/emergency-release) |
+| **VacuPump** | Direct vacuum control and optional timer. Timed pressure routines and video playback need sync support. Pause before seeking. | [Wi-Fi setup](https://autoblowme.com/vacupump/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacupump/) · [Release controls](https://autoblowme.com/vacupump/emergency-release) |
 
 **Hardware support is experimental.** Automated tests use simulated devices. Connect one model at a time and read [Connecting hardware](#connecting-hardware) before using live controls. See the [official website](https://autoblow.com/) and [developer portal](https://developers.autoblow.com/) for product information and integration guides.
 
 ## Getting started
 
-For a source checkout, see [Building from source](#building-from-source). For the portable Windows x64 build (v1.4), open `PulseDeck.exe` and keep its application folder intact. The build is unsigned. It starts in simulation with a sample session, private mode on and no live connection. No assistant account or subscription is required.
+For a source checkout, see [Building from source](#building-from-source). For the portable Windows x64 build (v1.5), open `PulseDeck.exe` and keep its application folder intact. The build is unsigned. It starts in simulation with a sample session, private mode on and no live connection. No assistant account or subscription is required.
 
 ## First run
 
@@ -44,7 +44,11 @@ The top panel shows current or paused playback, the time and its controls. Use t
 
 ## Manual Drive
 
-Set motor speed and, on Ultra, the movement area. The header shows control settings. The API does not report real-time motor position. Low, Middle, High and Full range select regions of the travel allowed by Session controls. VacuGlide 2 has speed control only. Use Session studio for VacuPump.
+Set motor speed and, on Ultra, the movement area. The header shows control settings. The API does not report real-time motor position. Low, Middle, High and Full range select regions of the travel allowed by Session controls. VacuGlide 2 has speed control only.
+
+**VacuPump** has its own manual controls. Choose a vacuum limit and target on the Manual Drive screen. Start hold requires confirmation on a connected device. The pump maintains the selected target until you release it. No session, script, or timer is required. Changes to the target apply automatically during a hold. The limit stays locked until the hold ends. If an older limit is between dial steps, the highest selectable target rounds down.
+
+Use **Release & stop**, move the target to zero, or press Esc to end the hold. The app requests a zero target, checks for a measured vacuum within 1 kPa of ambient, then stops the motor and verifies the state. The [manufacturer’s manual stop command](https://developers.autoblow.com/reference/http-api-v1-vacupump/) alone closes the valves and retains vacuum. PulseDeck follows the [manufacturer’s release sequence](https://developers.autoblow.com/guides/autoblow-js-sdk/). A failure can leave vacuum in the receiver. Check the physical display and keep the [two physical release methods](https://autoblowme.com/vacupump/emergency-release) accessible. If you feel discomfort or release fails, use the emergency button or the quick-connect lever immediately.
 
 Choose Start once. Changes to speed and travel then apply automatically. Fast edits are combined so the latest setting takes priority. Manual Drive continues while you browse. Stop, End run or starting another mode ends the run.
 
@@ -52,13 +56,13 @@ Run timer defaults to off. With no timer the clock shows elapsed time. For a cou
 
 ## VacuPump controls
 
-The vacuum monitor shows the measured vacuum, the device target, the highest hold in the selected session or script, and your vacuum limit. During simulation, only a preview target is shown and the measurement stays blank. Connected readings are requested once per second. Missing readings and readings at least three seconds old are marked unavailable. Network and firmware delays can affect updates. Check the device display directly.
+The vacuum monitor shows the measured vacuum, the device target, the manual setting or highest scripted hold, and your vacuum limit. During simulation, only a preview target is shown and the measurement stays blank. Connected readings are requested once per second. Missing readings and readings at least three seconds old are marked unavailable. Network and firmware delays can affect updates. Check the device display directly.
 
 - **Vacuum limit** is an upper bound. It starts at zero for new profiles. Setting it does not start the pump or change an existing hold.
 - **Hold target** sets the vacuum requested for a particular phase. Edit it in Session studio. Choose Break to release vacuum. A target above your limit blocks playback. The confirmation shows the highest hold and your limit before a live start.
 - **Dial scale** uses the [device range](https://autoblow.com/product/vacupump/) of 0–17 inHg in 0.5 inHg steps. The green (0–6), yellow (6.5–10) and red (10.5–17) bands reflect the reported dial colors. These colors do not establish safe pressure levels.
 - **Existing projects** retain their exact kPa values even between dial steps. The display rounds these values to two decimal places. Editing a target or limit uses dial steps. A saved value of 5 kPa reads 1.48 inHg. The device API uses signed kPa, with vacuum below ambient sent as negative. Conversion uses the [NIST conventional unit](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8) of 3.386389 kPa per inHg.
-- The app uses the [VacuPump sync script API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). Its timing and physical response can differ from the pump’s manual mode.
+- Session studio and Media Center use the [VacuPump sync script API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). Its timing and physical response can differ from the pump’s manual mode.
 
 ## Connecting hardware
 
@@ -70,7 +74,7 @@ The physical adapters are experimental. All development tests used mocked or sim
 - Esc or the Stop button requests a stop. Space toggles playback when focus is clear. Ctrl + Shift + Space requests a global stop while connected if registration succeeded. Check Settings for availability. Pause when changing playback limits. While a device is online, hardware buttons may rely on the event stream. Where supported, pause, mode and speed-down events are mapped to stop. A disconnected event stream cannot relay button presses.
 - Ultra uses position scripts. In limited mode, its adjustable range and speed limit constrain script points. Speed is relative to the documented maximum script rate, not a physical guarantee. Initial positioning, seeking, firmware behavior and network latency can differ from the preview. Watch the reported motor temperature in Settings.
 - VacuGlide 2 follows speed. With limits on, low rate segments below the documented stall region become stationary intervals. It does not support absolute position control.
-- VacuPump needs sync-capable firmware. It has a separate hold and release editor and a zero default vacuum limit. These software settings do not provide medical guidance. Only sync scripts are used. Other device modes may retain vacuum when stopped. Check actual pressure and both physical release methods. Never use the software as an emergency release.
+- VacuPump uses native manual commands for direct holds. Scripted sessions require sync-capable firmware. The default vacuum limit is zero. Software limits do not provide medical guidance. Some device modes retain vacuum when stopped. Check actual pressure and both physical release methods. Never use the software as an emergency release.
 - Older models and simultaneous multi-device control are outside this build.
 
 ## Personal data

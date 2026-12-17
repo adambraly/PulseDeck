@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { companion } from './companions.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
 import { Controller } from './controller.ts'
-import { peakVacuum, vacuumLabel, inches, zone } from '../src/pressure.ts'
+import { peakVacuum, vacuumLabel, inches, zone, pumpSyncIssue } from '../src/pressure.ts'
 import {
   models,
   check,
@@ -22,6 +22,7 @@ import {
   clock,
   validate,
   uid,
+  type Device,
   type Limits,
   type Drive,
   validateDrive,
@@ -37,9 +38,12 @@ let linking = false,
   epoch = 0,
   lastBeat = 0
 const key = 'CommandOrControl+Shift+Space'
-const notice = (...args: any[]) => {
+// IPC replies and independent notifications may arrive in different orders.
+let sequence = 0
+const snapshot = (device: Device): Device => ({ ...device, sequence: ++sequence })
+const notice = (type: string, device: Device, message?: string) => {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
-    win.webContents.send('notice', ...args)
+    win.webContents.send('notice', type, snapshot(device), message)
 }
 const get = (k: string) => (db.prepare('SELECT value FROM store WHERE key=?').get(k) as any)?.value
 const put = (k: string, v: string) =>
@@ -230,7 +234,7 @@ async function init() {
       device.hotkey = globalShortcut.register(key, stopNow)
       controller = c
       c.watch()
-      return device
+      return snapshot(device)
     } finally {
       linking = false
     }
@@ -244,27 +248,41 @@ async function init() {
     win.setFullScreen(enabled)
     return win.isFullScreen()
   })
-  handle('stop', () => halt('Stopped.'))
+  handle('stop', async () => {
+    await halt('Stopped.')
+    return controller ? snapshot(controller.device) : undefined
+  })
   handle('drive', async (drive: Drive, limits?: Limits) => {
     const c = controller
     if (!c || confirming || closing || Date.now() - lastBeat > 5000)
       throw Error('Device unavailable.')
-    if (!limits) return c.drive(drive)
+    if (!limits) return snapshot(await c.drive(drive))
     validateDrive(drive, limits, c.model)
     const ticket = ++epoch
     confirming = true
     try {
-      const area = c.model === 'ultra' ? ' · ' + drive.low + '–' + drive.high + '% travel' : ''
+      const pump = 'targetInHg' in drive
+      const setting = pump
+        ? drive.targetInHg.toFixed(1) + ' inHg (' + zone(drive.targetInHg) + ' dial zone)'
+        : drive.speed +
+          '%' +
+          (c.model === 'ultra' ? ' · ' + drive.low + '–' + drive.high + '% travel' : '')
       const r = await dialog.showMessageBox(win, {
         type: 'warning',
         title: 'Confirm Manual Drive',
-        message: 'Start ' + models[c.model] + ' at ' + drive.speed + '%' + area + '?',
+        message: 'Start ' + models[c.model] + ' at ' + setting + '?',
         detail:
           (c.active ? 'This will stop current playback.\n\n' : '') +
           (drive.seconds
             ? 'The computer will request a stop after ' + drive.seconds + ' seconds. '
-            : 'Timer off. The motor will run until stopped. ') +
-          'Slider changes apply automatically during this run. A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.',
+            : pump
+              ? 'Timer off. Vacuum is held until released. '
+              : 'Timer off. The motor will run until stopped. ') +
+          (pump
+            ? 'Your vacuum limit is ' +
+              vacuumLabel(limits.vacuum) +
+              '. Target changes apply during this hold. Stop requests release, which may fail if the connection drops. Keep the emergency release button and hose lever within reach. Test without body contact first.'
+            : 'Slider changes apply automatically during this run. A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.'),
         buttons: ['Cancel', 'Start device'],
         defaultId: 0,
         cancelId: 0,
@@ -274,7 +292,7 @@ async function init() {
         'Start cancelled.',
       )
       await takeOver(c, ticket)
-      return await c.drive(drive, limits)
+      return snapshot(await c.drive(drive, limits))
     } finally {
       confirming = false
     }
@@ -284,7 +302,7 @@ async function init() {
     const c = controller
     if (!c || closing || confirming || Date.now() - lastBeat > 5000)
       throw Error('Device unavailable.')
-    return c.seek(at)
+    return snapshot(await c.seek(at))
   })
   handle(
     'start',
@@ -294,6 +312,7 @@ async function init() {
       const c = controller
       check(c && !confirming && !closing, 'Device unavailable.')
       if (!c) return
+      check(c.model !== 'pump' || c.device.pumpSync, pumpSyncIssue)
       compilePlayback(plan, limits, c.model, videoMs, original)
       const ticket = ++epoch
       confirming = true
@@ -335,7 +354,7 @@ async function init() {
         check(r.response === 1 && ticket === epoch && controller === c, 'Start cancelled.')
         check(Date.now() - lastBeat < 5000, 'App not responding. Try again.')
         await takeOver(c, ticket)
-        return await c.start(plan, limits, at, videoMs, original)
+        return snapshot(await c.start(plan, limits, at, videoMs, original))
       } finally {
         confirming = false
       }

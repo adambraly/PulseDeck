@@ -145,7 +145,7 @@ function Preferences({ d }: { d: Deck }) {
             {d.pump ? 'physical emergency release' : 'power control'} within reach. Network loss can
             prevent a stop.{' '}
             {d.pump
-              ? 'Only sync mode is used. Confirm zero pressure after stopping.'
+              ? 'Manual Drive holds one target. Stop requests release. Confirm zero pressure on your device.'
               : 'Online buttons may depend on the event stream.'}{' '}
             Scripts are uploaded to Autoblow and retained for 9 days. The service can log commands.
           </p>
@@ -304,7 +304,13 @@ function App() {
                 <small>{clock(d.nowAt)}</small>
               </button>
               <button
-                title={d.drivePlaying ? 'End current run' : 'Pause current playback'}
+                title={
+                  d.drivePlaying
+                    ? d.pump
+                      ? 'Release & stop'
+                      : 'End current run'
+                    : 'Pause current playback'
+                }
                 aria-label="Interrupt current playback"
                 onClick={() => void d.stop(d.drivePlaying)}
               >
@@ -378,7 +384,7 @@ function App() {
           </p>
           <p>
             Import a .funscript, a two-column CSV (milliseconds, position) or an editable
-            .pulse.json project. PulseDeck 1.4
+            .pulse.json project. PulseDeck 1.5
           </p>
         </Modal>
       )}

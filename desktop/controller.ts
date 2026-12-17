@@ -10,7 +10,7 @@ import {
   type Plan,
 } from '../src/engine.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
-import { PUMP_POLL_MS, STALE_AFTER_MS } from '../src/pressure.ts'
+import { PUMP_POLL_MS, STALE_AFTER_MS, fromInches, pumpSyncIssue } from '../src/pressure.ts'
 const routes = { ultra: 'autoblow', glide: 'vacuglide', pump: 'vacupump' }
 const types = { ultra: 'autoblow-ultra', glide: 'vacuglide', pump: 'vacupump' }
 const servers = new Set(
@@ -37,7 +37,7 @@ export class Controller {
   private polling = false
   private currentKey = ''
   private script = ''
-  private manual?: { limits: Limits; seconds: number }
+  private manual?: { limits: Limits; seconds: number; targetKpa?: number }
   private mediaEnd = 0
   private deadline = 0
   private pendingStart?: Promise<any>
@@ -129,10 +129,8 @@ export class Controller {
       'Verify the device and update required firmware using Autoblow.',
     )
     if (this.model === 'pump')
-      check(
-        info.capabilities?.some((a: any) => a.key === 'sync_script' && a.value === '1'),
-        'Pump firmware must support sync scripts.',
-      )
+      this.device.pumpSync =
+        info.capabilities?.some((a: any) => a.key === 'sync_script' && a.value === '1') === true
     this.device.firmware = String(info.firmwareVersion)
     this.read(await this.request('state'))
     check(
@@ -212,7 +210,8 @@ export class Controller {
       if (
         this.active &&
         (this.manual
-          ? s.operationalMode !== this.manualMode()
+          ? s.operationalMode !== this.manualMode() ||
+            (this.model === 'pump' && !this.matchesPumpTarget(s, this.manual.targetKpa))
           : !['SYNC_SCRIPT_PLAYING', 'SYNC_PLAYING'].includes(s.operationalMode) ||
             s.syncScriptToken !== this.script ||
             s.syncScriptLoop === true)
@@ -236,7 +235,16 @@ export class Controller {
       this.polling = false
     }
   }
+  private matchesPumpTarget(state: any, expected?: number) {
+    // Allow for feedback rounded to tenths of a kPa.
+    return (
+      expected !== undefined &&
+      Number.isFinite(state.targetVacuumKpa) &&
+      Math.abs(state.targetVacuumKpa - expected) <= 0.051
+    )
+  }
   private manualMode() {
+    if (this.model === 'pump') return 'MANUAL'
     return this.model === 'ultra' ? 'OSCILLATOR_PLAYING' : 'TARGET_SPEED_PLAYING'
   }
   async drive(settings: Drive, limits?: Limits) {
@@ -262,7 +270,16 @@ export class Controller {
           : this.idle(state.operationalMode),
         'Unexpected device state.',
       )
-      const { speed, low: minY, high: maxY, seconds } = settings
+      if (this.model === 'pump') {
+        check(Number.isFinite(state.currentVacuumKpa), 'Pump measurement unavailable.')
+        if (update)
+          check(
+            this.matchesPumpTarget(state, this.manual?.targetKpa),
+            'Pump target changed outside PulseDeck.',
+          )
+        else check(Math.abs(state.currentVacuumKpa) < 1, 'Release vacuum before starting.')
+      }
+      const { seconds } = settings
       if (!update) {
         this.mediaEnd = 0
         this.manual = { limits: { ...bounds }, seconds }
@@ -270,6 +287,43 @@ export class Controller {
         this.deadline = seconds ? performance.now() + seconds * 1000 : Infinity
         if (seconds) this.schedule(seconds * 1000, 0)
       }
+      if ('targetInHg' in settings) {
+        const targetKpa = -fromInches(settings.targetInHg)
+        const command = async (path: string, body: object | null) => {
+          this.pendingStart = this.request(path, body, 2500)
+          const response = await this.pendingStart
+          this.pendingStart = undefined
+          current()
+          const result =
+            typeof response?.operationalMode === 'string' &&
+            Number.isFinite(response.targetVacuumKpa) &&
+            Number.isFinite(response.currentVacuumKpa)
+              ? response
+              : await this.request('state', undefined, 2000)
+          current()
+          check(
+            this.matchesPumpTarget(result, targetKpa) && Number.isFinite(result.currentVacuumKpa),
+            'Pump target unconfirmed.',
+          )
+          return result
+        }
+        // Never start from an edit. Only a confirmed start may enter MANUAL.
+        let result = await command('manual/target', { targetVacuumKpa: targetKpa })
+        current()
+        if (!update) {
+          check(
+            this.idle(result.operationalMode) && Math.abs(result.currentVacuumKpa) < 1,
+            'Pump is no longer idle.',
+          )
+          result = await command('manual/start', null)
+          current()
+        }
+        check(result.operationalMode === 'MANUAL', 'Manual hold unconfirmed.')
+        this.manual!.targetKpa = targetKpa
+        this.read(result)
+        return this.device
+      }
+      const { speed, low: minY, high: maxY } = settings
       this.pendingStart =
         this.model === 'ultra'
           ? this.request('oscillate', { speed, minY, maxY }, 2500)
@@ -349,6 +403,7 @@ export class Controller {
       !this.active && !this.loading && !this.stopping && !this.uncertain,
       'Wait for a confirmed stop.',
     )
+    check(this.model !== 'pump' || this.device.pumpSync, pumpSyncIssue)
     const data = compilePlayback(plan, limits, this.model, videoMs, original)
     this.mediaEnd = videoMs === undefined ? 0 : checkLength(duration(plan), videoMs)
     const end = this.mediaEnd
@@ -441,6 +496,48 @@ export class Controller {
       this.loading = false
     }
   }
+  // Manual Stop closes the valves. Request ambient pressure first and verify
+  // the sensor before stopping, including for timers, disconnects and handoffs.
+  private async releaseManualPump(inFlight?: Promise<unknown>) {
+    const zero = () => this.request('manual/target', { targetVacuumKpa: 0 }, 2000)
+    const settled = (s: any) =>
+      Number.isFinite(s.currentVacuumKpa) && Math.abs(s.currentVacuumKpa) < 1
+    const read = async () => {
+      const state = this.read(await this.request('state', undefined, 1800))
+      this.notify('state', { ...this.device, releasing: true })
+      return state
+    }
+    this.notify('state', { ...this.device, releasing: true })
+    // A pending positive target may reach the device after the first zero.
+    if (inFlight) await Promise.allSettled([zero(), inFlight])
+    try {
+      await zero()
+    } catch {
+      // A stop alone cannot establish release. Do not report success without a sensor check.
+      await this.request('manual/stop', null, 1800).catch(() => {})
+      const state = await read()
+      check(
+        this.idle(state.operationalMode) && settled(state) && this.matchesPumpTarget(state, 0),
+        'Release unconfirmed.',
+      )
+      return
+    }
+    const until = performance.now() + 3500
+    let state = await read()
+    while (!settled(state) && performance.now() < until) {
+      await new Promise((r) => setTimeout(r, 400))
+      state = await read()
+    }
+    check(settled(state) && this.matchesPumpTarget(state, 0), 'Release unconfirmed.')
+    if (state.operationalMode === 'MANUAL') {
+      await this.request('manual/stop', null, 1800)
+      state = await read()
+    }
+    check(
+      this.idle(state.operationalMode) && settled(state) && this.matchesPumpTarget(state, 0),
+      'Manual stop unconfirmed.',
+    )
+  }
   stop(reason = 'Stopped.', replacing = false): Promise<void> {
     if (this.stopping) return this.stopping
     ++this.ticket
@@ -454,7 +551,9 @@ export class Controller {
     this.active = false
     const inFlight = this.pendingStart
     const attempt = async () => {
-      if (moving) {
+      if (moving && this.model === 'pump' && this.manual) {
+        await this.releaseManualPump(inFlight)
+      } else if (moving) {
         if (inFlight) {
           await Promise.allSettled([inFlight, this.request(endpoint, null)])
         }

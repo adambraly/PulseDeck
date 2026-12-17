@@ -1,4 +1,4 @@
-import { validVacuum, MAX_INHG, vacuumLabel } from './pressure.ts'
+import { fromInches, validVacuum, MAX_INHG, vacuumLabel } from './pressure.ts'
 export const models = { ultra: 'Autoblow AI Ultra', glide: 'VacuGlide 2', pump: 'VacuPump' }
 export type Model = keyof typeof models
 export type Shape = 'Steady' | 'Rise' | 'Wave' | 'Fall' | 'Pulse' | 'Break' | 'Hold'
@@ -29,6 +29,9 @@ export type Device = {
   pressure?: number
   pressureTarget?: number
   pressureAt?: number
+  sequence?: number
+  pumpSync?: boolean
+  releasing?: boolean
   position?: number
   events: boolean
   hotkey: boolean
@@ -460,14 +463,24 @@ export function generate(
     phases,
   }
 }
-export type Drive = { speed: number; low: number; high: number; seconds: number }
+export type MotorDrive = { speed: number; low: number; high: number; seconds: number }
+export type Drive = MotorDrive | { targetInHg: number; seconds: number }
 export function validateDrive(d: Drive, limits: Limits, model: Model) {
   checkLimits(limits)
-  check(model === 'ultra' || model === 'glide', 'Manual Drive is available on Ultra and VacuGlide.')
-  int(d.speed, model === 'glide' ? 5 : 1, limits.speed, 'Manual speed')
-  if (model === 'ultra') {
-    int(d.low, limits.low, limits.high - 10, 'Travel minimum')
-    int(d.high, d.low + 10, limits.high, 'Travel maximum')
+  if ('targetInHg' in d) {
+    check(model === 'pump', 'Pressure control requires VacuPump.')
+    const target = fromInches(d.targetInHg)
+    check(
+      target > 0 && target <= limits.vacuum,
+      'Choose a nonzero target within your vacuum limit.',
+    )
+  } else {
+    check(model === 'ultra' || model === 'glide', 'Choose a compatible manual control.')
+    int(d.speed, model === 'glide' ? 5 : 1, limits.speed, 'Manual speed')
+    if (model === 'ultra') {
+      int(d.low, limits.low, limits.high - 10, 'Travel minimum')
+      int(d.high, d.low + 10, limits.high, 'Travel maximum')
+    }
   }
   int(d.seconds, 0, Math.min(300, limits.minutes * 60), 'Run timer')
 }
