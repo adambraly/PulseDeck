@@ -2,6 +2,9 @@
 
 [Back to PulseDeck](../README.md#paired-mode)
 
+> [!WARNING]
+> **Live paired playback is experimental.** PulseDeck compares script clocks. It cannot verify physical synchronization or measure suction in the paired chamber. One device may keep running after the other stops. Keep both power controls within reach. If either device behaves unexpectedly or you feel discomfort, stop both devices using their physical controls and release any vacuum immediately. Review the [safety disclaimer](../README.md#safety-disclaimer) before connecting.
+
 Choose **Pair two devices** at the top of **Settings** or in the device menu beside **Stop**. Use **Manual Drive** to control two devices together or **Generator → Timing preview** to check a proposed pattern. **Session studio** and **Library** use paired projects while this selection is active. You can try both screens without credentials. With both devices disconnected, choose **Try in simulation** and then **Simulate both**. After stopping, choose **Settings → Back to one device** to leave paired simulation.
 
 [![Pair two devices at the top of Device connection with both tokens saved](screenshots/pair-shortcut.png)](screenshots/pair-shortcut.png)

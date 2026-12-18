@@ -6,6 +6,14 @@ Try any device or the pair in simulation without a token. Videos stay on your co
 
 [Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source)
 
+## Safety disclaimer
+
+**For adults 18 and older.** PulseDeck controls powered devices that can cause injury. Use it at your own risk. The software is provided as is, without warranty. Follow the manufacturer’s instructions for your model and accessories. App limits, dial colors and previews cannot establish a safe speed, vacuum level or session length.
+
+- **Before use**, test each device without body contact. Verify that you can stop it and release any vacuum without the app. Keep the physical controls within reach. For VacuPump, learn [both emergency release methods](https://autoblowme.com/vacupump/emergency-release).
+- **If you feel discomfort, notice unexpected movement or cannot confirm a stop**, use the physical controls immediately and release any vacuum. A network, app or computer failure can leave a device running. Do not wait for a software response.
+- **Live paired playback is experimental.** Devices can respond at different times. Check each device independently, even after pressing **Stop both**. See the [paired safety checks](docs/paired-devices.md#before-a-live-run).
+
 ## Acknowledgment
 
 Special thanks to the **Autoblow development team** for providing a publicly documented API that makes projects like PulseDeck possible.
