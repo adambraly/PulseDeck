@@ -246,7 +246,7 @@ export function PairLimitsPanel({ d }: Props) {
   )
 }
 
-function Hold({ d, side }: Props & { side: Stroke }) {
+export function Hold({ d, side, disabled = false }: Props & { side: Stroke; disabled?: boolean }) {
   const p = d.pair
   const end = () => {
     if (p.held === side) p.release()
@@ -255,7 +255,7 @@ function Hold({ d, side }: Props & { side: Stroke }) {
     <button
       className={'pair-hold ' + side}
       aria-pressed={p.held === side}
-      disabled={!p.arm && p.held !== side}
+      disabled={disabled || (!p.arm && p.held !== side)}
       onPointerDown={(e) => {
         if (e.button === 0 && e.isPrimary) {
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -401,6 +401,40 @@ function Motor({ d, m }: Props & { m: PairModel }) {
 export function PairOverview({ d }: { d: Deck }) {
   const p = d.pair,
     q = d.pairedProject
+  if (p.mediaActive)
+    return (
+      <section className="panel stack pair-overview">
+        <div className="apart">
+          <h2>
+            <Link2 />
+            Media Center
+          </h2>
+          <small>
+            {p.live ? 'Playing' : 'Simulating'} · {clock(d.playlist.at)} / {clock(d.mediaEnd)}
+          </small>
+        </div>
+        <strong className="truncate">{d.playlist.item?.name}</strong>
+        <div className="pair-overview-values">
+          <div className="pair-title">
+            <DeviceArt model="ultra" />
+            <div>
+              <b>Autoblow AI Ultra</b>
+              <small>Video sync</small>
+            </div>
+          </div>
+          <div className="pair-title">
+            <DeviceArt model="glide" />
+            <div>
+              <b>VacuGlide 2</b>
+              <small>{p.remote.applied ? 'Manual · ' + p.remote.applied + '%' : 'Off'}</small>
+            </div>
+          </div>
+        </div>
+        <button className="primary fit" onClick={() => d.go(3)}>
+          Open player <ArrowRight />
+        </button>
+      </section>
+    )
   const frame =
     !p.playing && q.timeline && (p.studio || q.playing || q.at > 0)
       ? pairFrame(q.timeline, q.at)
@@ -480,6 +514,9 @@ export function PairOverview({ d }: { d: Deck }) {
           </button>
           <button className="secondary" onClick={() => d.go(1)}>
             Session studio
+          </button>
+          <button className="secondary" onClick={() => d.go(3)}>
+            Media Center
           </button>
           <button className="secondary" onClick={() => d.go(4)}>
             Library
@@ -700,6 +737,16 @@ export function PairedMode({ d }: Props) {
   const release = useRef(p.release)
   release.current = p.release
   useEffect(() => () => release.current(), [])
+  if (p.mediaActive || p.state?.media)
+    return (
+      <section className="panel stack">
+        <h2>Media Center</h2>
+        <p>Use the Glide controls beside the player. Stop both before starting Manual Drive.</p>
+        <button className="secondary fit" onClick={() => d.go(3)}>
+          Open player <ArrowRight size={15} />
+        </button>
+      </section>
+    )
   if (p.studioBusy)
     return (
       <section className="panel stack">

@@ -422,6 +422,7 @@ async function init() {
           ) {
             pairApproval = undefined
             studioApproval = undefined
+            confirmations.reset()
           }
           if (!win.isDestroyed() && !win.webContents.isDestroyed())
             win.webContents.send('pair-notice', state)
@@ -532,6 +533,117 @@ async function init() {
     } finally {
       confirming = false
     }
+  })
+  handle(
+    'pair-media',
+    async (plan: Plan, limits: Limits, at: number, videoMs: number, original: boolean) => {
+      const current = pair
+      if (!current?.idle || linking || confirming || closing || Date.now() - lastBeat > 5000)
+        throw Error('Stop both before starting a paired video.')
+      const end = checkLength(duration(plan), videoMs)
+      check(
+        typeof original === 'boolean' && Number.isSafeInteger(at) && at >= 0 && at < end,
+        'Check the video position.',
+      )
+      compilePlayback(plan, limits, 'ultra', videoMs, original)
+      const scope = boundsFor('ultra', limits, { plan, videoMs, original })
+      const ticket = ++epoch
+      const valid = () =>
+        pair === current && ticket === epoch && !closing && Date.now() - lastBeat < 5000
+      confirming = true
+      try {
+        if (confirmations.needs(scope)) {
+          const answer = await dialog.showMessageBox(win, {
+            type: 'warning',
+            title: 'Paired Media Center',
+            message: 'Start video sync on AI Ultra?',
+            detail: [
+              'VacuGlide 2 stays off until you start it separately.',
+              'From ' + clock(at) + ' of ' + clock(end) + ' · ' + limitText(scope),
+              original
+                ? 'Original motion may use full speed and travel.'
+                : 'Review the media limits before starting.',
+              '',
+              'PulseDeck uploads the Ultra script to Autoblow for up to 9 days. The video stays local.',
+              'Test without body contact and keep both power controls within reach. A network failure can prevent a stop.',
+            ].join('\n'),
+            buttons: ['Cancel', 'Start Ultra'],
+            defaultId: 0,
+            cancelId: 0,
+          })
+          check(answer.response === 1, 'Video start cancelled.')
+        }
+        check(valid(), 'Video start cancelled.')
+        await current.playMedia(plan, limits, at, videoMs, original, valid)
+        if (valid() && current.videoRunning) confirmations.started(scope)
+        return current.snapshot()
+      } finally {
+        confirming = false
+      }
+    },
+  )
+  handle('pair-media-seek', async (at: number) => {
+    if (!pair?.videoRunning || linking || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Paired video unavailable.')
+    await pair.seekMedia(at)
+  })
+  handle('pair-media-glide', async (action: 'start' | 'edit' | 'stop', speed: number) => {
+    const current = pair
+    if (!current?.videoRunning || !['start', 'edit', 'stop'].includes(action))
+      throw Error('Paired video unavailable.')
+    if (action !== 'stop' && (linking || confirming || closing || Date.now() - lastBeat > 5000))
+      throw Error('Wait for the paired video.')
+    const readLimits = () => pairLimits(JSON.parse(get('app') || 'null') as Saved).glide
+    if (action === 'stop') {
+      await current.mediaGlide(action, 0)
+      return current.snapshot()
+    }
+    const limits = readLimits()
+    const drive = { speed, seconds: 0, low: 0, high: 100 }
+    validateDrive(drive, limits, 'glide')
+    const scope = boundsFor('glide', limits, { drive })
+    const ticket = epoch
+    if (action === 'start') {
+      confirming = true
+      try {
+        if (confirmations.needs(scope)) {
+          const answer = await dialog.showMessageBox(win, {
+            type: 'warning',
+            title: 'Paired Media Center',
+            message: 'Start VacuGlide 2 at ' + speed + '%?',
+            detail:
+              'Manual speed up to ' +
+              limits.speed +
+              '% with hold-to-adjust valves. Pressure is not measured. AI Ultra will keep following the video. Pausing or ending playback requests both stops.\n\nTest without body contact and keep both power controls within reach. Verify the Ultra screw-on vacuum cap. Network failure can prevent a stop.',
+            buttons: ['Cancel', 'Start Glide'],
+            defaultId: 0,
+            cancelId: 0,
+          })
+          check(answer.response === 1, 'Glide start cancelled.')
+        }
+        check(
+          ticket === epoch &&
+            current === pair &&
+            current.videoRunning &&
+            !closing &&
+            Date.now() - lastBeat < 5000 &&
+            limits.speed === readLimits().speed,
+          'Glide start cancelled.',
+        )
+      } finally {
+        confirming = false
+      }
+    }
+    await current.mediaGlide(action, speed, limits)
+    if (
+      action === 'start' &&
+      ticket === epoch &&
+      current === pair &&
+      current.videoRunning &&
+      current.snapshot().media?.glide
+    )
+      confirmations.started(scope)
+    return current.snapshot()
   })
   handle('pair-pause', async () => {
     const current = pair

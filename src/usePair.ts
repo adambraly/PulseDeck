@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PairProject } from './pairProject.ts'
-import { type Device, type Saved } from './engine.ts'
+import { type Device, type Saved, type Plan, type Limits } from './engine.ts'
 import { valves, type Stroke } from './glide.ts'
 import {
   initialPair,
@@ -13,6 +13,15 @@ import {
 } from './paired.ts'
 
 export type PairApi = {
+  pairMedia: (
+    plan: Plan,
+    limits: Limits,
+    at: number,
+    videoMs: number,
+    original: boolean,
+  ) => Promise<PairState>
+  pairMediaGlide: (action: 'start' | 'edit' | 'stop', speed: number) => Promise<PairState>
+  pairMediaSeek: (at: number) => Promise<void>
   pairLogSetting: (enabled?: boolean) => Promise<boolean>
   openTimingFolder: () => Promise<void>
   pairNetworkSetting: (enabled?: boolean) => Promise<boolean>
@@ -33,6 +42,7 @@ export function usePair(
   linked: (saved: Array<'ultra' | 'glide'>) => void,
   note: (m: string) => void,
   fail: (e: unknown) => void,
+  videoPlaying: boolean,
 ) {
   const api = window.pulse
   const limits = useMemo(() => pairLimits(data), [data.limits, data.glideLimits])
@@ -75,6 +85,7 @@ export function usePair(
   }
   const openReports = () => void api.openNetworkFolder().catch(fail)
   const openLogs = () => void api.openTimingFolder().catch(fail)
+  const lastPair = useRef<PairState | null>(null)
   const latest = useRef(-1)
   const receiving = useRef(false)
   const sequence = useRef(0)
@@ -83,6 +94,7 @@ export function usePair(
   const renewal = useRef(0)
   const accept = (s: PairState) => {
     if (!receiving.current || s.sequence <= latest.current) return
+    lastPair.current = s
     latest.current = s.sequence
     setState(s)
   }
@@ -94,11 +106,18 @@ export function usePair(
   const studioBusy = requesting || !!studio
   const paused = !!studio && state?.phase === 'paused'
   const running = !!studio && state?.phase === 'running'
-  const playing = !!sim || (!studio && state?.phase === 'running')
+  const playing = !!sim || (!studio && !state?.media && state?.phase === 'running')
   const fault = state?.phase === 'fault'
   const stopping = state?.phase === 'stopping'
-  const busy = studioBusy || pending || stopping || state?.phase === 'starting'
   const engaged = live || trial || pending
+  const mediaActive = engaged && videoPlaying
+  const busy =
+    studioBusy ||
+    pending ||
+    stopping ||
+    state?.phase === 'starting' ||
+    !!state?.media ||
+    (engaged && occupied)
   function simulate() {
     if (single || occupied || engaged) return false
     linked([])
@@ -119,7 +138,71 @@ export function usePair(
   const changed =
     !!state?.values &&
     (['ultra', 'glide', 'low', 'high'] as const).some((k) => values[k] !== state.values![k])
-  const arm = playing && !busy && !held && !editing && !changed && !fault
+  const [mediaSpeed, selectSpeed] = useState(() => Math.min(20, limits.glide.speed))
+  const [trialSpeed, setTrialSpeed] = useState(0)
+  const [glideTask, setGlideTask] = useState<'start' | 'edit' | 'stop' | null>(null)
+  const glideTicket = useRef(0)
+  const speed = Math.min(mediaSpeed, limits.glide.speed)
+  const applied = mediaActive ? (live ? (state.media?.glide ?? 0) : trialSpeed) : 0
+  const adjusting = glideTask ?? state?.media?.adjusting
+  const activeVideo = mediaActive && (live ? !!state.media && state.phase === 'running' : trial)
+  const arm =
+    !held &&
+    !fault &&
+    ((playing && !busy && !editing && !changed) ||
+      (activeVideo && applied > 0 && speed === applied && !adjusting))
+  useEffect(() => {
+    if (!activeVideo) {
+      ++glideTicket.current
+      setGlideTask(null)
+      setTrialSpeed(0)
+    }
+  }, [activeVideo])
+  async function glideCommand(action: 'start' | 'edit' | 'stop') {
+    if (!activeVideo || (action !== 'stop' && (adjusting || held || fault))) return
+    if (action === 'stop') release()
+    if (!live) {
+      setTrialSpeed(action === 'stop' ? 0 : speed)
+      return
+    }
+    const ticket = ++glideTicket.current
+    setGlideTask(action)
+    try {
+      const result = await api.pairMediaGlide(action, action === 'stop' ? 0 : speed)
+      if (ticket === glideTicket.current) accept(result)
+    } catch (err) {
+      if (ticket === glideTicket.current) {
+        if (action === 'edit') selectSpeed(applied)
+        fail(err)
+      }
+    } finally {
+      if (ticket === glideTicket.current) setGlideTask(null)
+    }
+  }
+  useEffect(() => {
+    if (!activeVideo || !applied || applied === speed || adjusting || held || fault) return
+    if (!live) {
+      setTrialSpeed(speed)
+      return
+    }
+    const id = window.setTimeout(() => void glideCommand('edit'), 150)
+    return () => window.clearTimeout(id)
+  }, [activeVideo, applied, speed, adjusting, held, fault, live])
+  const remote = {
+    speed,
+    selectSpeed,
+    applied,
+    adjusting,
+    activeVideo,
+    start: () => void glideCommand('start'),
+    stop: () => void glideCommand('stop'),
+  }
+  async function playMedia(plan: Plan, limits: Limits, at: number, end: number, original: boolean) {
+    const result = await api.pairMedia(plan, limits, at, end, original)
+    accept(result)
+    if (!lastPair.current?.media || lastPair.current.phase !== 'running')
+      throw Error('Video start interrupted.')
+  }
   const block = occupied || (!!single && !live)
   const message = state?.message || ''
   function release() {
@@ -146,13 +229,13 @@ export function usePair(
     }
   }
   useEffect(() => {
-    if (!playing) release()
+    if (!playing && !activeVideo) release()
     window.addEventListener('blur', release)
     return () => {
       window.removeEventListener('blur', release)
       release()
     }
-  }, [playing, live])
+  }, [playing, live, activeVideo])
   useEffect(() => {
     if (!since) {
       setElapsed(0)
@@ -258,6 +341,7 @@ export function usePair(
     if (
       !live ||
       !enabled ||
+      occupied ||
       requesting ||
       playing ||
       fault ||
@@ -311,6 +395,9 @@ export function usePair(
   }
   return {
     state,
+    remote,
+    playMedia,
+    mediaActive,
     logEnabled,
     setLogging,
     changingLog,

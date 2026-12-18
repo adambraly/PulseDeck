@@ -11,6 +11,8 @@ function status(d: Deck, model: Model) {
     pair && model !== 'pump' ? pair[model] : d.device?.model === model ? d.device : undefined
   if (pair && model !== 'pump' && pair.faults.includes(model)) return 'Stop unconfirmed'
   if (!device) {
+    if (d.pair.trial && d.pair.mediaActive && model !== 'pump')
+      return model === 'glide' && !d.pair.remote.applied ? 'Idle' : 'Simulating'
     if (d.pair.trial && model !== 'pump')
       return d.pair.sim || d.pairedProject.playing ? 'Simulating' : 'Simulation'
     if (!d.pair.engaged && !d.device && d.model === model && d.owner) return 'Simulating'
@@ -20,6 +22,8 @@ function status(d: Deck, model: Model) {
   if (pair?.phase === 'paused') return 'Paused'
   if (pair?.phase === 'starting') return 'Starting'
   if (pair?.phase === 'stopping') return 'Stopping'
+  if (pair?.media && model === 'glide')
+    return pair.media.adjusting ? 'Adjusting' : pair.media.glide ? 'Running' : 'Idle'
   if (motorMoving(device) || d.owner || pair?.phase === 'running') return 'Running'
   if (d.now && !d.owner && !pair) return 'Paused'
   return 'Idle'
@@ -55,7 +59,7 @@ export function DeviceMenu({ d }: { d: Deck }) {
     !!(p.state && (offline(p.state.ultra) || offline(p.state.glide)))
   const state = alert
     ? 'Check device'
-    : p.sim || (p.trial && d.pairedProject.playing)
+    : p.sim || (p.trial && (d.pairedProject.playing || p.mediaActive))
       ? 'Simulating'
       : p.state
         ? p.state.phase
@@ -170,6 +174,14 @@ export function DeviceMenu({ d }: { d: Deck }) {
             >
               <Link2 size={16} />
               Pair two devices
+              <span className="spacer" />
+              <ArrowRight size={14} />
+            </button>
+          )}
+          {paired && (
+            <button className="menu-action" onClick={() => go(3)}>
+              <Link2 size={16} />
+              Open Media Center
               <span className="spacer" />
               <ArrowRight size={14} />
             </button>

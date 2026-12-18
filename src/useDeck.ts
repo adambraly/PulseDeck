@@ -160,6 +160,7 @@ export function useDeck() {
     },
     note,
     fail,
+    owner === 'media',
   )
   const pairedProject = usePairProject(
     pair.limits,
@@ -198,7 +199,9 @@ export function useDeck() {
         ? data.favorites.filter((f) => f !== id)
         : [id, ...data.favorites],
     })
-  const playlist = usePlaylist(model, note)
+  const mediaModel = pair.engaged ? 'ultra' : model
+  const mediaPump = mediaModel === 'pump'
+  const playlist = usePlaylist(mediaModel, note)
   const { item: clip, media } = playlist
   const inMedia = page === 3
   const [driveAt, setDriveAt] = useState(0),
@@ -214,14 +217,14 @@ export function useDeck() {
   } | null>(null)
   const mediaOptions = useMemo(
     () =>
-      (model === 'glide' ? data.glideMedia : undefined) ??
+      (mediaModel === 'glide' ? data.glideMedia : undefined) ??
       data.mediaOptions ?? { custom: false, speed: 40, low: 15, high: 85 },
-    [model, data.mediaOptions, data.glideMedia],
+    [mediaModel, data.mediaOptions, data.glideMedia],
   )
   const setMediaOptions = (options: NonNullable<Saved['mediaOptions']>) => {
     if (!mediaLocked)
       patch(
-        model === 'glide'
+        mediaModel === 'glide'
           ? { glideMedia: options }
           : { mediaOptions: options, glideMedia: data.glideMedia ?? mediaOptions },
       )
@@ -235,7 +238,7 @@ export function useDeck() {
   const mediaEnd = clip?.ms ?? 0
   const mediaLimits = useMemo(
     () =>
-      pump
+      mediaPump
         ? { ...limits, offset: playlist.offset }
         : {
             ...defaults,
@@ -245,7 +248,7 @@ export function useDeck() {
             low: mediaOptions.custom ? mediaOptions.low : 0,
             high: mediaOptions.custom ? mediaOptions.high : 100,
           },
-    [pump, limits, playlist.offset, mediaOptions],
+    [mediaPump, limits, playlist.offset, mediaOptions],
   )
   const manualOnly = pump && device?.pumpSync === false
   const prepared = useMemo(() => {
@@ -257,18 +260,26 @@ export function useDeck() {
     }
   }, [plan, limits, model, manualOnly])
   const mediaPrepared = useMemo(() => {
-    const issue = manualOnly ? pumpSyncIssue : blockReason(clip, pump)
+    const issue = manualOnly ? pumpSyncIssue : blockReason(clip, mediaPump)
     if (issue || !track) return { issue }
     try {
-      return { payload: compilePlayback(track, mediaLimits, model, mediaEnd, original), issue: '' }
+      return {
+        payload: compilePlayback(track, mediaLimits, mediaModel, mediaEnd, original),
+        issue: '',
+      }
     } catch (e) {
       return { issue: (e as Error).message }
     }
-  }, [clip, pump, track, mediaLimits, model, mediaEnd, original, manualOnly])
+  }, [clip, mediaPump, track, mediaLimits, mediaModel, mediaEnd, original, manualOnly])
   const locked = playing || busy || !!warning || pair.engaged
-  const mediaLocked = mediaPlaying || busy || !!warning || playlist.loading || pair.engaged
+  const otherPairMode = pair.engaged && (pair.playing || pair.studioBusy || pairedProject.playing)
+  const mediaBusy =
+    busy ||
+    (pair.engaged &&
+      (pair.stopping || (!!pair.state?.media && !mediaPlaying) || (!pair.live && !pair.trial)))
+  const mediaLocked = mediaPlaying || mediaBusy || !!warning || playlist.loading
   const deviceLocked = !!owner || busy || !!warning || playlist.loading || pair.engaged
-  const liveSeek = !device || !pump
+  const liveSeek = !device || !mediaPump
   const [pairSetup, setPairSetup] = useState(false)
   const canOpenPair = pair.canLink && !deviceLocked
   const go = (next: number) => {
@@ -359,8 +370,19 @@ export function useDeck() {
   }
   async function stop(reset = true) {
     if (pair.engaged) {
+      const ticket = ++u.epoch
+      if (u.owner === 'media') release(reset)
+      else if (reset && (paused === 'media' || inMedia) && !otherPairMode) {
+        playlist.reset()
+        setPaused(null)
+      }
       pairedProject.stop()
-      return pair.stop()
+      mark(true)
+      try {
+        return await pair.stop()
+      } finally {
+        if (ticket === u.epoch) mark(false)
+      }
     }
     if (u.queued) return false
     const ticket = ++u.epoch
@@ -464,8 +486,11 @@ export function useDeck() {
     void play(saved.mode, true)
   }
   async function play(mode: 'session' | 'media' = 'session', buttonResume = false) {
-    if (pair.engaged) return note('Return to one device in Settings before starting playback.')
+    if (pair.engaged && mode !== 'media') return
     if (u.owner === mode) return stop(false)
+    if (otherPairMode) return note('Stop the other paired run before starting a video.')
+    if (pair.engaged && (mediaBusy || pair.fault || (pair.live && !pair.enabled)))
+      return note('Check both device connections first.')
     if (u.busy || u.seeking || u.updating || warning) return
     const isMedia = mode === 'media'
     if (isMedia && playlist.loading) return
@@ -490,7 +515,11 @@ export function useDeck() {
         if (ticket !== u.epoch) return
         video.playbackRate = 1
       }
-      if (u.live) {
+      if (isMedia && pair.live) {
+        await pair.playMedia(track!, mediaLimits, start, mediaEnd, original)
+        if (ticket !== u.epoch) return
+        started = true
+      } else if (u.live) {
         const d = await api.start(
           isMedia ? track! : plan,
           isMedia ? mediaLimits : limits,
@@ -560,7 +589,10 @@ export function useDeck() {
       video.pause()
       await seekVideo(video, target)
       if (ticket !== u.epoch) return
-      if (u.live) {
+      if (pair.live) {
+        await api.pairMediaSeek(target)
+        if (ticket !== u.epoch) return
+      } else if (u.live) {
         const d = await api.seek(target)
         if (ticket !== u.epoch) return
         observe(d)
@@ -581,6 +613,19 @@ export function useDeck() {
       }
     }
   }
+  // Remote stop, watchdog and hardware buttons must also stop the local video.
+  useEffect(() => {
+    if (
+      pair.live &&
+      u.owner === 'media' &&
+      (!pair.state?.media || pair.state.phase !== 'running')
+    ) {
+      ++u.epoch
+      release(false)
+      mark(false)
+      if (pair.message) note(pair.message)
+    }
+  }, [pair.live, pair.state?.phase, !!pair.state?.media, owner])
   function interrupted(why: string) {
     if (u.owner === 'media' && !u.seeking) {
       void stop(false)
@@ -589,6 +634,7 @@ export function useDeck() {
   }
   function shortcut() {
     if (pair.engaged) {
+      if (u.owner === 'media' || (inMedia && !otherPairMode)) return play('media')
       if (pair.running) void pair.pauseStudio()
       else if (pair.studioBusy) return
       else if (pair.playing) void pair.stop()
@@ -881,6 +927,10 @@ export function useDeck() {
     pumpTarget,
     setPumpTarget,
     mediaPlaying,
+    mediaEnd,
+    mediaModel,
+    mediaBusy,
+    otherPairMode,
     mediaLocked,
     deviceLocked,
     updating,

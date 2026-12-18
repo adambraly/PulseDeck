@@ -157,6 +157,7 @@ export function usePlaylist(model: Model, notify: (text: string) => void) {
     adjust,
     metadata,
     setTime,
+    reset,
     select,
     remove,
     pair,

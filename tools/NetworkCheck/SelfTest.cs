@@ -63,6 +63,15 @@ internal static class SelfTest
             var raw=File.ReadAllText(Path.Combine(folder,"device-requests.csv"));
             Require(!raw.Contains("private-fixture") && raw.Contains("recovered") && raw.Contains(",970,"),"Report allowlist");
             Require(new Stats("reference",Enumerable.Range(1,100).Reverse().ToArray(),0).P95==95,"P95");
+            var movieFile="paired-20260203101113000-"+Guid.NewGuid()+".jsonl";
+            File.WriteAllLines(Path.Combine(folder,movieFile), new[]{
+                JsonSerializer.Serialize(new {schema=1,startedUtc=from.ToString("O"),mode="media",@event="start"}),
+                JsonSerializer.Serialize(new {id=1,tMs=10,@event="request",operation="state",model="ultra"}),
+                JsonSerializer.Serialize(new {id=1,tMs=90,@event="reply",ms=80,outcome="ok"})
+            });
+            var movie=new Report(from,folder,movieFile);
+            movie.Reader.Poll(from.AddSeconds(1));
+            Require(movie.Snapshot(from.AddSeconds(1)).Source.StartsWith("Media Center") && movie.Reader.Replies.Count==1,"Media run");
             _=new Application();
             var ui=new Dashboard();
             var surface=(FrameworkElement)ui.Content;

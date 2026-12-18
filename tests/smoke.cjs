@@ -982,6 +982,149 @@ async function liveChecks() {
   )
 }
 
+async function pairedVideoChecks(live) {
+  await size(1360, 910)
+  await click('Media center')
+  const card = win.locator('.gm-card')
+  await card.waitFor()
+  const button = (name) => win.getByRole('button', { name, exact: true }).first()
+  const start = live ? 'Start Glide' : 'Simulate Glide'
+  const remote = card.getByRole('slider', { name: 'Glide speed' })
+  const play = live ? 'Start Ultra' : 'Play synced'
+  const video = win.locator('.media-center video')
+  const position = win.getByRole('slider', { name: 'Video position' })
+  const loadVideo = win.getByLabel('Load local videos')
+  if (!live) {
+    const testPath = path.join(out, 'paired.webm')
+    const script = path.join(out, 'paired.csv')
+    fs.writeFileSync(script, '0,0\n15000,60\n30000,0\n')
+    await loadVideo.setInputFiles([testPath, script])
+    await win.locator('.sync-info.ready').waitFor()
+  }
+  assert.ok(await button(start).isDisabled())
+  await remote.fill('19')
+  await click(play)
+  await button('Pause').waitFor()
+  if (live) {
+    const [u, g] = await app.evaluate(() => Object.values(globalThis.dualTest.states))
+    assert.equal(u.operationalMode, 'SYNC_SCRIPT_PLAYING')
+    assert.notEqual(g.operationalMode, 'TARGET_SPEED_PLAYING')
+    assert.equal(g.syncScriptToken, 'test-glide')
+    await app.evaluate(() => {
+      globalThis.dualTest.accept = false
+    })
+    await click(start)
+    await win.getByText('Glide start cancelled.', { exact: true }).waitFor()
+    assert.ok(await video.evaluate((v) => !v.paused))
+    await app.evaluate(() => {
+      globalThis.dualTest.accept = true
+    })
+  }
+  await click(start)
+  await button('Stop Glide').waitFor()
+  await remote.fill('24')
+  await card.getByText(/24%/).last().waitFor()
+  await win.waitForTimeout(490)
+  if (live) assert.equal(await app.evaluate(() => globalThis.dualTest.states.glide.targetSpeed), 24)
+  const minus = card.locator('.minus')
+  await minus.focus()
+  await win.keyboard.down('Space')
+  await card.getByText('Holding Stroke −').waitFor()
+  await win.keyboard.up('Space')
+  await card.locator('.minus:enabled').waitFor()
+  if (live)
+    assert.equal(await app.evaluate(() => globalThis.dualTest.states.glide.strokeMinusValve), false)
+  await position.fill('6200')
+  await win.waitForFunction(() => {
+    const v = document.querySelector('.media-center video')
+    return !v.paused && v.currentTime >= 6.2
+  })
+  if (live)
+    assert.deepEqual(
+      await app.evaluate(() =>
+        Object.values(globalThis.dualTest.states).map((s) => s.operationalMode),
+      ),
+      ['SYNC_SCRIPT_PLAYING', 'TARGET_SPEED_PLAYING'],
+    )
+  await click('Dashboard')
+  await button('Open player').waitFor()
+  await click('Open player')
+  await button('Stop Glide').waitFor()
+  await snap('paired-media' + (live ? '-live' : ''))
+  if (!live) {
+    await size(945, 700)
+    await snap('paired-media-small')
+    assert.ok(await win.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await size(1360, 910)
+  }
+  await click('Enter fullscreen')
+  await win.locator('.fullscreen .gm-grip').waitFor()
+  await win.mouse.move(10, 10)
+  await win.waitForTimeout(450)
+  await win.locator('.fullscreen .gm-card:not(.expanded)').waitFor()
+  await card.hover()
+  await button('Stop Glide').waitFor()
+  const grip = card.locator('.gm-grip')
+  const before = await grip.boundingBox()
+  await win.mouse.move(before.x + 8, before.y + 10)
+  await win.mouse.down()
+  await win.mouse.move(105, 170, { steps: 8 })
+  await win.mouse.up()
+  const after = await grip.boundingBox()
+  assert.ok(after.x < 160 && after.y > 70)
+  await card.locator('.gm-pin').click()
+  await win.mouse.move(15, 10)
+  await snap('paired-full' + (live ? '-live' : ''))
+  await click('Stop Glide')
+  await button(start).waitFor()
+  assert.ok(await video.evaluate((v) => !v.paused))
+  await click(start)
+  await button('Stop Glide').waitFor()
+  await click('Pause')
+  await button(live ? 'Resume Ultra' : 'Resume sync').waitFor()
+  assert.ok(await button(start).isDisabled())
+  if (live)
+    assert.deepEqual(
+      await app.evaluate(() =>
+        Object.values(globalThis.dualTest.states).map((s) => s.operationalMode),
+      ),
+      ['SYNC_SCRIPT_PAUSED', 'TARGET_SPEED_PAUSED'],
+    )
+  await click(live ? 'Resume Ultra' : 'Resume sync')
+  await button('Pause').waitFor()
+  await button(start).waitFor()
+  await click(start)
+  await button('Stop Glide').waitFor()
+  await win.keyboard.press('Escape')
+  await button(play).waitFor()
+  assert.ok(await video.evaluate((v) => v.paused && v.currentTime < 0.1))
+  if (live) {
+    await click(play)
+    await button('Pause').waitFor()
+    await click(start)
+    await button('Stop Glide').waitFor()
+    await app.evaluate(() =>
+      globalThis.dualTest.events.ultra.enqueue(
+        new TextEncoder().encode('event: pause-button-pressed\n\n'),
+      ),
+    )
+    await win.waitForFunction(() => document.querySelector('.media-center video').paused)
+    await button('Start Glide').waitFor()
+    assert.ok(await button('Start Glide').isDisabled())
+    assert.deepEqual(
+      await app.evaluate(() =>
+        Object.values(globalThis.dualTest.states).map((s) => s.operationalMode),
+      ),
+      ['SYNC_SCRIPT_PAUSED', 'TARGET_SPEED_PAUSED'],
+    )
+  }
+  await click('Manual Drive')
+  await button(live ? 'Start both' : 'Simulate both').waitFor()
+  console.log(
+    'PASS: paired Media Center, manual Glide, seek, dashboard, fullscreen hover/drag/pin, pause and Escape with ' +
+      (live ? 'mock devices' : 'simulation'),
+  )
+}
 async function pairChecks() {
   const button = (name) => win.getByRole('button', { name, exact: true }).first()
   const tap = async (name) =>
@@ -1027,6 +1170,7 @@ async function pairChecks() {
   await win.locator('.paired-mode').waitFor()
   if (network) assert.deepEqual(fs.readdirSync(path.join(user, 'NetworkChecks', 'Paired')), [])
   assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
+  if (fs.existsSync(path.join(out, 'paired.webm'))) await pairedVideoChecks(false)
   await snap('pair-start')
   assert.equal(await win.getByText('Timing preview', { exact: true }).count(), 0)
   await tap('Generator')
@@ -1432,6 +1576,10 @@ async function pairChecks() {
     'PASS: paired live transport with fake devices, cancellation, upload, locked controls, paused seek and stop',
   )
   await tap('Settings')
+  if (fs.existsSync(path.join(out, 'paired.webm'))) {
+    await pairedVideoChecks(true)
+    await tap('Settings')
+  }
   await tap('Disconnect pair')
   await button('Pair two devices').waitFor()
   assert.match(await end.getAttribute('class'), /quiet/)

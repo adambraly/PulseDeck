@@ -278,6 +278,7 @@ export class Controller {
       'Wait for both devices to stop.',
     )
     this.loading = true
+    this.mediaEnd = 0
     this.buttonPaused = false
     const ticket = ++this.ticket
     const current = () =>
@@ -490,7 +491,8 @@ export class Controller {
       this.polling ||
       this.loading ||
       this.stopping ||
-      (this.groupStop && this.active && !this.manual)
+      // Studio checks both script clocks itself. Paired video uses the normal Ultra poll.
+      (this.groupStop && this.active && !this.manual && !this.mediaEnd)
     )
       return
     const ticket = this.ticket

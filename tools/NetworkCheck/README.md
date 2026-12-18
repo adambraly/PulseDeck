@@ -12,8 +12,8 @@ This optional Windows utility compares network response times with the device re
 
 Under **Settings → Playback & privacy**, enable **Paired timing logs** and **Automatic Network Check** while idle. The second switch defaults to off and requires the first. Turning off timing logs disables both. Existing reports remain available.
 
-- A live paired start launches a hidden helper. Both Manual Drive and Session Studio work, including a run with no manual changes. Idle, simulation and single-device sessions do not start it.
-- Pausing, seeking and resuming keep the same check. When the run ends, PulseDeck finishes writing the timing log and closes the helper’s input pipe. The helper reads only the matching timing file, then writes its report and exits. A short run can end before the first network measurement finishes.
+- A live paired start launches a hidden helper. This includes Manual Drive, Session Studio and Media Center. Idle, simulation and single-device sessions do not start it.
+- Studio pauses and live video seeks keep the same check. Pausing a video ends the check, and resuming starts a new one. When the run ends, PulseDeck finishes writing the timing log and closes the helper’s input pipe. The helper reads only the matching timing file, then writes its report and exits. A short run can end before the first network measurement finishes.
 - **Open network reports** in Settings, Manual Drive or Studio’s **Timing check** opens `%APPDATA%\PulseDeck\NetworkChecks\Paired`. The folder name matches the log without its `.jsonl` suffix. Newest names sort last. Reports rotate with the last five live paired runs. No device tokens or session contents are sent to the helper.
 - Diagnostics are independent of the clock checks used for live playback. A helper failure leaves playback and both stop controls unchanged. See [issue #1](https://github.com/adambraly/PulseDeck/issues/1) for the latency investigation.
 
@@ -37,7 +37,7 @@ Every two seconds the utility measures three paths in parallel with a 1.8 second
 
 **Median** is the middle successful measurement. **P95** is the time within which 95% of successful measurements completed. **Missed** includes unsuccessful checks, timeouts and cancellations. The latest device value clears after eight seconds without a new reading. Each chart shows up to 50 recent successful measurements.
 
-A **slow** status request took at least 500 ms or timed out. **Recovered** and **failed** count paired clock checks reported by Session Studio. A slow request can occur in Manual Drive without either count changing.
+A **slow** status request took at least 500 ms or timed out. **Recovered** and **failed** count paired clock checks reported by Session Studio. Manual Drive and Media Center do not run the two-script clock check. Slow replies in those modes leave both counts unchanged.
 
 For each slow request, compare the other device’s response when the two requests started within 20 ms. The utility also finds the closest network sample within 1.1 seconds of the request midpoint. Short disruptions can fall between samples. A delay affecting one device across many simultaneous requests helps narrow the investigation. It cannot establish which part of the path caused the delay.
 

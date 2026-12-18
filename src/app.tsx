@@ -248,15 +248,19 @@ function App() {
               <i />
               {d.pair.fault
                 ? 'Check devices'
-                : d.pair.sim
-                  ? 'Simulating'
-                  : d.pair.studio
-                    ? 'Studio · ' + d.pair.state?.phase
-                    : d.pair.playing
-                      ? 'Running'
-                      : d.pair.trial
-                        ? 'Simulation'
-                        : 'Idle'}
+                : d.pair.mediaActive
+                  ? d.pair.live
+                    ? 'Media · Playing'
+                    : 'Media · Simulation'
+                  : d.pair.sim
+                    ? 'Simulating'
+                    : d.pair.studio
+                      ? 'Studio · ' + d.pair.state?.phase
+                      : d.pair.playing
+                        ? 'Running'
+                        : d.pair.trial
+                          ? 'Simulation'
+                          : 'Idle'}
             </span>
           </button>
         ) : (
@@ -355,13 +359,14 @@ function App() {
               </button>
             </div>
           )}
-          {d.pair.engaged && current === 3 && (
+          {d.pair.mediaActive && ![0, 3, 6].includes(current) && (
             <div className="pair-strip apart">
               <span>
-                Media Center uses one device. Return to one device in Settings to play a video.
+                Media Center · {clock(d.playlist.at)} · Glide{' '}
+                {d.pair.remote.applied ? d.pair.remote.applied + '%' : 'off'}
               </span>
-              <button className="textbtn" onClick={() => d.go(5)}>
-                Settings <ArrowRight size={15} />
+              <button className="textbtn" onClick={() => d.go(3)}>
+                Open player <ArrowRight size={15} />
               </button>
             </div>
           )}
@@ -443,7 +448,7 @@ function App() {
           )}
           <p>
             {d.pair.engaged
-              ? 'Use Generator to plan both tracks. In Studio, simulate the session or start both connected devices. Pause both before seeking.'
+              ? 'Media Center syncs the Ultra to video. Start Glide separately and drag its fullscreen panel by the grip. Pausing stops both. In Studio, pause both before seeking.'
               : profiles[d.model].formats + '.'}{' '}
             PulseDeck {packageInfo.version}
           </p>

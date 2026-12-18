@@ -11,6 +11,12 @@ Choose **Pair two devices** at the top of **Settings** or in the device menu bes
 
 [![Both devices in Manual Drive](screenshots/paired-drive.png)](screenshots/paired-drive.png)
 
+## Video with manual Glide control
+
+Choose [Media Center](../README.md#paired-video-controls) after pairing. **Start Ultra** uploads the video’s motion script to AI Ultra only. The media speed, travel and offset settings apply to that script. Use **Start Glide** separately during playback. Its speed slider respects the Glide limit in Settings. The manual stroke buttons work while the Glide motor runs. The video does not trigger valve openings.
+
+**Stop Glide** leaves Ultra and the video running. A failed seek, a supported hardware stop event, lost connection, pause or video end requests both stops. Verify both devices if a command fails. Resuming starts only the Ultra. The two-script clock check belongs to Studio and does not run during video playback.
+
 ## Before a live run
 
 - Check the accessory against Autoblow’s [Ultra screw-on vacuum cap](https://autoblow.com/product/vacuum-cap-for-vacuglide-stroking) and [cap guide](https://autoblowme.com/vacuglide-2/vacuum-cap). The universal cap can obstruct travel inside the powered Ultra.
@@ -76,7 +82,7 @@ PulseDeck estimates when each device reported its script position using the midp
 
 Choose **Settings → Playback & privacy → Paired timing logs** while idle. This optional setting is separate from playback history and is off on a new profile. Select **Open timing folder** there or in Studio’s **Timing check**. On a standard Windows installation, the folder is `%APPDATA%\PulseDeck\Timing`.
 
-Each confirmed live paired start begins one local JSON Lines file, including attempts that fail during setup. Manual Drive and Session Studio share the five-file limit. A pause, seek and resume stay in the same file. Simulation and single-device playback do not create logs. Turning logging off leaves existing files in place. Starting a sixth run removes the oldest PulseDeck timing file.
+Each confirmed live paired start begins one local JSON Lines file, including attempts that fail during setup. Manual Drive, Session Studio and Media Center share the five-file limit. Studio pauses and resumes stay in the same file. Media Center uses a new file after each pause. Seeking during playback stays in the same file. Simulation and single-device playback do not create logs. Turning logging off leaves existing files in place. Starting a sixth run removes the oldest PulseDeck timing file.
 
 **Automatic Network Check** is an additional opt-in switch under **Playback & privacy**. With both switches on, the helper starts when a live timing log opens and finishes after the last stop and reply rows are saved. A paused Studio session keeps the same check. Automatic checks use the router and two public TCP connections every two seconds, with no additional device requests. The helper runs in a separate process. A missing runtime, blocked probe or failed report never changes playback timing or stop limits.
 
@@ -130,4 +136,4 @@ The [manufacturer’s script timing guide](https://developers.autoblow.com/guide
 
 The [Ultra API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) reports the oscillator settings and script time. The [VacuGlide API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) reports motor speed and valve states. Neither supplies the physical measurements needed to verify the Ultra’s position and the pressure at that position. Starts and stops use separate network commands and may occur at different times.
 
-Live control uses the manufacturer’s separate network connections. The app cannot verify physical arrival, valve response delay or pressure at a requested endpoint. A successful timing check only establishes that the planned requests fit. Media Center supports a single device.
+Live control uses the manufacturer’s separate network connections. The app cannot verify physical arrival, valve response delay or pressure at a requested endpoint. A successful timing check only establishes that the planned requests fit. In Media Center, only AI Ultra follows the video. VacuGlide 2 operates manually.

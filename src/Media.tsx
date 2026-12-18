@@ -21,6 +21,8 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react'
+import { networkLabel } from './paired.ts'
+import { MediaGlide } from './MediaGlide.tsx'
 import { PumpMeter } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
 import { profiles, hasValves, compatible } from './profiles.ts'
@@ -182,15 +184,32 @@ export function Media({ d }: { d: Deck }) {
     clip = q.item,
     link = clip?.link
   const length = link ? duration(link.original) : 0
-  const profile = profiles[d.model]
+  const model = d.mediaModel,
+    pump = model === 'pump',
+    paired = d.pair.engaged
+  const profile = profiles[model]
   const blocked = d.mediaPrepared.issue
-  const canExpand = !!(d.inMedia && clip && !blocked && !d.warning && (!d.owner || d.mediaPlaying))
+  const canExpand = !!(
+    d.inMedia &&
+    clip &&
+    !blocked &&
+    !d.warning &&
+    !d.pair.fault &&
+    !d.otherPairMode &&
+    (!d.owner || d.mediaPlaying)
+  )
   const { full, toggle, idle } = useFullscreen(canExpand, d.mediaPlaying, d.note)
   useLayoutEffect(() => {
     if (q.media.current) q.media.current.volume = volume / 100
   }, [q.media, clip?.url, volume])
   const scrubLocked =
-    d.busy || d.seeking || !!d.warning || q.loading || (d.mediaPlaying && !d.liveSeek)
+    d.mediaBusy ||
+    d.seeking ||
+    !!d.pair.remote.adjusting ||
+    !!d.pair.held ||
+    !!d.warning ||
+    q.loading ||
+    (d.mediaPlaying && !d.liveSeek)
   const gap = clip ? Math.abs(clip.ms - length) : 0
   const open = () => files.current?.click()
   const pair = () => scripts.current?.click()
@@ -198,7 +217,7 @@ export function Media({ d }: { d: Deck }) {
   const endChange =
     asSeconds(gap) +
     (shorter
-      ? d.model === 'glide'
+      ? model === 'glide'
         ? ' stopped at the end'
         : ' hold at the end'
       : ' trimmed from the end')
@@ -210,7 +229,7 @@ export function Media({ d }: { d: Deck }) {
         hidden
         multiple
         ref={files}
-        accept={d.pump ? 'video/*,.mkv,.pulse.json' : 'video/*,.mkv,.funscript,.csv,.pulse.json'}
+        accept={pump ? 'video/*,.mkv,.pulse.json' : 'video/*,.mkv,.funscript,.csv,.pulse.json'}
         onChange={(e) => {
           void q.add(Array.from(e.target.files || []))
           e.target.value = ''
@@ -221,7 +240,7 @@ export function Media({ d }: { d: Deck }) {
         aria-label="Pair script file"
         hidden
         ref={scripts}
-        accept={d.pump ? '.pulse.json' : '.funscript,.csv,.json'}
+        accept={pump ? '.pulse.json' : '.funscript,.csv,.json'}
         onChange={(e) => {
           const f = e.target.files?.[0]
           if (f) void q.importScript(f)
@@ -235,228 +254,249 @@ export function Media({ d }: { d: Deck }) {
         </button>
         <button className="secondary" onClick={pair} disabled={d.mediaLocked}>
           <FileUp />
-          {d.pump ? 'Import pressure project' : 'Import script'}
+          {pump ? 'Import pressure project' : 'Import script'}
         </button>
         <small className="media-model">
-          {models[d.model]} · {profile.media}
+          {paired ? 'AI Ultra · Video sync' : models[model] + ' · ' + profile.media}
         </small>
       </div>
       <section
-        className={'panel player' + (full ? ' fullscreen' : '') + (full && idle ? ' idle' : '')}
+        className={
+          'panel player' +
+          (paired ? ' paired-video' : '') +
+          (full ? ' fullscreen' : '') +
+          (full && idle ? ' idle' : '')
+        }
       >
         {full && (
           <div className="screen-status row">
-            {d.pump ? (
+            {pump ? (
               <PumpMeter d={d} />
             ) : (
               <span>
-                {d.device ? 'Live' : 'Simulation'} · {models[d.model]}
+                {d.device || d.pair.live ? 'Live' : 'Simulation'} ·{' '}
+                {paired ? 'AI Ultra + VacuGlide 2' : models[model]}
               </span>
             )}
-            <StopButton on={() => void d.stop()} />
+            <StopButton both={paired} on={() => void d.stop()} />
           </div>
         )}
-        <div className="video">
-          {clip ? (
-            <video
-              ref={q.media}
-              key={clip.url}
-              src={clip.url}
-              muted={mute}
-              onDoubleClick={toggle}
-              playsInline
-              disablePictureInPicture
-              preload="auto"
-              onLoadedMetadata={(e) => q.metadata(clip.url, e.currentTarget.duration)}
-              onDurationChange={(e) => {
-                if (
-                  e.currentTarget.readyState >= 1 &&
-                  Math.round(e.currentTarget.duration * 1000) !== clip.ms
-                ) {
-                  d.interrupted('Video timing changed. Check the pairing.')
-                  q.metadata(clip.url, e.currentTarget.duration)
-                }
-              }}
-              onEnded={() => {
-                if (d.mediaPlaying && !d.seeking) void d.stop()
-              }}
-              onError={() => {
-                q.metadata(clip.url, 0, true)
-                d.interrupted('Cannot play this file.')
-              }}
-              onWaiting={() => {
-                if (d.device) d.interrupted('Video buffered. Check the device before resuming.')
-              }}
-              onPause={(e) => {
-                if (!e.currentTarget.ended) d.interrupted('Playback paused.')
-              }}
-            />
-          ) : (
-            <button className="empty-video" disabled={d.mediaLocked} onClick={open}>
-              <Film size={36} />
-              <strong>Choose a local video</strong>
-              <p>{profile.formats}. Matching files in the same folder pair automatically.</p>
-              <small>
-                You can also select videos and scripts together. The playlist clears on exit.
-              </small>
-            </button>
-          )}
-          {clip?.videoError && <p className="video-error">{clip.videoError}</p>}
-        </div>
-        {clip && (
-          <>
-            <div className="playback-bar">
-              <Timeline
+        <div className="movie-body">
+          <div className="video">
+            {clip ? (
+              <video
+                ref={q.media}
                 key={clip.url}
-                value={q.at}
-                total={clip.ms}
-                disabled={scrubLocked}
-                on={d.seekMedia}
+                src={clip.url}
+                muted={mute}
+                onDoubleClick={toggle}
+                playsInline
+                disablePictureInPicture
+                preload="auto"
+                onLoadedMetadata={(e) => q.metadata(clip.url, e.currentTarget.duration)}
+                onDurationChange={(e) => {
+                  if (
+                    e.currentTarget.readyState >= 1 &&
+                    Math.round(e.currentTarget.duration * 1000) !== clip.ms
+                  ) {
+                    d.interrupted('Video timing changed. Check the pairing.')
+                    q.metadata(clip.url, e.currentTarget.duration)
+                  }
+                }}
+                onEnded={() => {
+                  if (d.mediaPlaying && !d.seeking) void d.stop()
+                }}
+                onError={() => {
+                  q.metadata(clip.url, 0, true)
+                  d.interrupted('Cannot play this file.')
+                }}
+                onWaiting={() => {
+                  if (d.device || d.pair.live)
+                    d.interrupted('Video buffered. Check the device before resuming.')
+                }}
+                onPause={(e) => {
+                  if (!e.currentTarget.ended) d.interrupted('Playback paused.')
+                }}
               />
-              <div className="row play-controls">
-                <Transport d={d} mode="media" />
-                <button
-                  className="icon"
-                  title="Back 5 seconds"
+            ) : (
+              <button className="empty-video" disabled={d.mediaLocked} onClick={open}>
+                <Film size={36} />
+                <strong>Choose a local video</strong>
+                <p>{profile.formats}. Matching files in the same folder pair automatically.</p>
+                <small>
+                  You can also select videos and scripts together. The playlist clears on exit.
+                </small>
+              </button>
+            )}
+            {clip?.videoError && <p className="video-error">{clip.videoError}</p>}
+          </div>
+          {clip && (
+            <>
+              <div className="playback-bar">
+                <Timeline
+                  key={clip.url}
+                  value={q.at}
+                  total={clip.ms}
                   disabled={scrubLocked}
-                  onClick={() => void d.seekMedia(q.at - 5000)}
-                >
-                  <Rewind />
-                </button>
-                <button
-                  className="icon"
-                  title="Forward 5 seconds"
-                  disabled={scrubLocked}
-                  onClick={() => void d.seekMedia(q.at + 5000)}
-                >
-                  <FastForward />
-                </button>
-                <span className="spacer" />
-                <div className="row sound">
+                  on={d.seekMedia}
+                />
+                <div className="row play-controls">
+                  <Transport d={d} mode="media" />
                   <button
                     className="icon"
-                    aria-label={mute ? 'Unmute' : 'Mute'}
-                    title={mute ? 'Unmute' : 'Mute'}
-                    onClick={() => setMute(!mute)}
+                    title="Back 5 seconds"
+                    disabled={scrubLocked}
+                    onClick={() => void d.seekMedia(q.at - 5000)}
                   >
-                    {mute ? <VolumeX /> : <Volume2 />}
+                    <Rewind />
                   </button>
-                  <div className="range">
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      aria-label="Volume"
-                      aria-valuetext={level + '%'}
-                      title={'Volume ' + level + '%'}
-                      value={level}
-                      style={{ '--p': level + '%' } as React.CSSProperties}
-                      onChange={(e) => {
-                        const value = Number(e.currentTarget.value)
-                        if (value) setVolume(value)
-                        setMute(value === 0)
-                      }}
-                    />
-                  </div>
-                  <small>{level}%</small>
-                </div>
-                <button
-                  className="icon screen-button"
-                  disabled={!canExpand}
-                  aria-label={full ? 'Exit fullscreen' : 'Enter fullscreen'}
-                  title={full ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
-                  onClick={toggle}
-                >
-                  {full ? <Minimize /> : <Maximize />}
-                </button>
-              </div>
-            </div>
-            <div className="file-line">
-              <FileVideo />
-              <strong className="truncate" title={clip.name}>
-                {clip.name}
-              </strong>
-              <small title={showTime(clip.ms)}>{clock(clip.ms)}</small>
-            </div>
-            <div className="file-line pairing">
-              <Link2 />
-              <span className="truncate" title={link?.name}>
-                {link?.name || (d.pump ? 'No pressure project paired' : 'No script paired')}
-              </span>
-              {link && <small>{link.kind}</small>}
-              {link && <small title={showTime(length)}>{clock(length)}</small>}
-              {link && (
-                <button
-                  className="icon"
-                  disabled={d.mediaLocked}
-                  onClick={() => q.pair()}
-                  title="Unpair script"
-                >
-                  <Unlink />
-                </button>
-              )}
-            </div>
-            <div className={'sync-info ' + (blocked ? 'mismatch' : 'ready')} role="status">
-              {blocked ? <TriangleAlert size={16} /> : <Check size={16} />}
-              <span className="grow">
-                {blocked ||
-                  (d.seeking
-                    ? 'Seeking…'
-                    : link?.kind === 'Fitted'
-                      ? 'Original timing · ' + endChange
-                      : 'Paired' + (gap ? ' · ' + asSeconds(gap) + ' difference' : ''))}
-              </span>
-              {link &&
-                compatible(link.plan, d.model) &&
-                (link.kind === 'Fitted' || fitEligible(link.original, clip.ms)) && (
                   <button
-                    disabled={d.mediaLocked}
-                    className="textbtn"
-                    onClick={() => (link.kind === 'Fitted' ? q.fit() : d.show('fit'))}
+                    className="icon"
+                    title="Forward 5 seconds"
+                    disabled={scrubLocked}
+                    onClick={() => void d.seekMedia(q.at + 5000)}
                   >
-                    <Scaling size={15} />
-                    {link.kind === 'Fitted' ? 'Undo fit' : 'Fit to video'}
+                    <FastForward />
+                  </button>
+                  <span className="spacer" />
+                  <div className="row sound">
+                    <button
+                      className="icon"
+                      aria-label={mute ? 'Unmute' : 'Mute'}
+                      title={mute ? 'Unmute' : 'Mute'}
+                      onClick={() => setMute(!mute)}
+                    >
+                      {mute ? <VolumeX /> : <Volume2 />}
+                    </button>
+                    <div className="range">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        aria-label="Volume"
+                        aria-valuetext={level + '%'}
+                        title={'Volume ' + level + '%'}
+                        value={level}
+                        style={{ '--p': level + '%' } as React.CSSProperties}
+                        onChange={(e) => {
+                          const value = Number(e.currentTarget.value)
+                          if (value) setVolume(value)
+                          setMute(value === 0)
+                        }}
+                      />
+                    </div>
+                    <small>{level}%</small>
+                  </div>
+                  <button
+                    className="icon screen-button"
+                    disabled={!canExpand}
+                    aria-label={full ? 'Exit fullscreen' : 'Enter fullscreen'}
+                    title={full ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+                    onClick={toggle}
+                  >
+                    {full ? <Minimize /> : <Maximize />}
+                  </button>
+                </div>
+              </div>
+              <div className="file-line">
+                <FileVideo />
+                <strong className="truncate" title={clip.name}>
+                  {clip.name}
+                </strong>
+                <small title={showTime(clip.ms)}>{clock(clip.ms)}</small>
+              </div>
+              <div className="file-line pairing">
+                <Link2 />
+                <span className="truncate" title={link?.name}>
+                  {link?.name || (pump ? 'No pressure project paired' : 'No script paired')}
+                </span>
+                {link && <small>{link.kind}</small>}
+                {link && <small title={showTime(length)}>{clock(length)}</small>}
+                {link && (
+                  <button
+                    className="icon"
+                    disabled={d.mediaLocked}
+                    onClick={() => q.pair()}
+                    title="Unpair script"
+                  >
+                    <Unlink />
                   </button>
                 )}
-              {blocked && (
-                <button className="textbtn" disabled={d.mediaLocked} onClick={pair}>
-                  {link ? 'Replace' : d.pump ? 'Pair project' : 'Pair script'}
-                  <ChevronRight size={14} />
-                </button>
+              </div>
+              <div className={'sync-info ' + (blocked ? 'mismatch' : 'ready')} role="status">
+                {blocked ? <TriangleAlert size={16} /> : <Check size={16} />}
+                <span className="grow">
+                  {blocked ||
+                    (d.seeking
+                      ? 'Seeking…'
+                      : link?.kind === 'Fitted'
+                        ? 'Original timing · ' + endChange
+                        : 'Paired' + (gap ? ' · ' + asSeconds(gap) + ' difference' : ''))}
+                </span>
+                {link &&
+                  compatible(link.plan, model) &&
+                  (link.kind === 'Fitted' || fitEligible(link.original, clip.ms)) && (
+                    <button
+                      disabled={d.mediaLocked}
+                      className="textbtn"
+                      onClick={() => (link.kind === 'Fitted' ? q.fit() : d.show('fit'))}
+                    >
+                      <Scaling size={15} />
+                      {link.kind === 'Fitted' ? 'Undo fit' : 'Fit to video'}
+                    </button>
+                  )}
+                {blocked && (
+                  <button className="textbtn" disabled={d.mediaLocked} onClick={pair}>
+                    {link ? 'Replace' : pump ? 'Pair project' : 'Pair script'}
+                    <ChevronRight size={14} />
+                  </button>
+                )}
+              </div>
+              {link && !blocked && pump && (
+                <div className="source-hint">
+                  Pressure routine · Vacuum limit applies · Pause before seeking
+                </div>
               )}
-            </div>
-            {link && !blocked && d.pump && (
-              <div className="source-hint">
-                Pressure routine · Vacuum limit applies · Pause before seeking
-              </div>
-            )}
-            {link && !blocked && d.model === 'glide' && (
-              <div className="source-hint">
-                {hasValves(link.plan)
-                  ? 'Timed valves enabled · Keep PulseDeck open'
-                  : 'Motor speed only · Both valves closed'}
-              </div>
-            )}
-            {link && !blocked && !d.pump && (
-              <div className="source-hint">
-                {d.original
-                  ? d.model === 'glide'
-                    ? 'Original motion · Full script speed · Dashboard limits off'
-                    : 'Original motion · Full script speed and travel · Dashboard limits off'
-                  : d.mediaOptions.custom
-                    ? 'Media limits active · ' +
-                      d.mediaLimits.speed +
-                      '% speed' +
-                      (d.model === 'ultra'
-                        ? ' · ' + d.mediaLimits.low + '–' + d.mediaLimits.high + '% travel'
-                        : '')
-                    : 'Motion from project · Dashboard limits off'}
-              </div>
-            )}
-          </>
-        )}
+              {link && !blocked && model === 'glide' && (
+                <div className="source-hint">
+                  {hasValves(link.plan)
+                    ? 'Timed valves enabled · Keep PulseDeck open'
+                    : 'Motor speed only · Both valves closed'}
+                </div>
+              )}
+              {link && !blocked && !pump && (
+                <div className="source-hint">
+                  {d.original
+                    ? model === 'glide'
+                      ? 'Original motion · Full script speed · Dashboard limits off'
+                      : 'Original motion · Full script speed and travel · Dashboard limits off'
+                    : d.mediaOptions.custom
+                      ? 'Media limits active · ' +
+                        d.mediaLimits.speed +
+                        '% speed' +
+                        (model === 'ultra'
+                          ? ' · ' + d.mediaLimits.low + '–' + d.mediaLimits.high + '% travel'
+                          : '')
+                      : 'Motion from project · Dashboard limits off'}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {paired && d.inMedia && <MediaGlide d={d} full={full} />}
       </section>
+      {paired && d.pair.state && d.pair.state.networkCheck !== 'off' && (
+        <div className="apart wrap">
+          <small>{networkLabel(d.pair.state.networkCheck)}</small>
+          <button className="textbtn" onClick={d.pair.openReports}>
+            Open network reports <FolderOpen size={14} />
+          </button>
+        </div>
+      )}
+      {paired && d.pair.message && !d.pair.fault && !d.mediaPlaying && !d.otherPairMode && (
+        <small role="status">{d.pair.message}</small>
+      )}
       {clip && (
         <section className="panel stack sync-settings">
           <div className="apart">
@@ -469,13 +509,13 @@ export function Media({ d }: { d: Deck }) {
               Reset
             </button>
           </div>
-          {!d.pump && (
+          {!pump && (
             <>
               <div className="apart">
                 <div>
                   <strong>Custom media limits</strong>
                   <p>
-                    {d.model === 'glide'
+                    {model === 'glide'
                       ? 'VacuGlide 2 uses script speed. Turn on to limit speed for media playback. Only PulseDeck projects with timed valves add stroke adjustments.'
                       : 'Off sends the original script timing and positions for device conversion. Turn on to limit speed and travel separately.'}
                   </p>
@@ -496,7 +536,7 @@ export function Media({ d }: { d: Deck }) {
                     disabled={d.mediaLocked}
                     on={(speed) => d.setMediaOptions({ ...d.mediaOptions, speed })}
                   />
-                  {d.model === 'ultra' && (
+                  {model === 'ultra' && (
                     <Dual
                       low={d.mediaLimits.low}
                       high={d.mediaLimits.high}
@@ -523,7 +563,7 @@ export function Media({ d }: { d: Deck }) {
           />
           <p>
             The video sets the clock.{' '}
-            {d.pump
+            {pump
               ? 'Pause before seeking on VacuPump.'
               : 'Drag the timeline to seek the video and script together.'}{' '}
             Leave offset at zero unless there is a constant delay. A positive offset moves the
@@ -555,7 +595,7 @@ export function Media({ d }: { d: Deck }) {
               </button>
               <span className="spacer" />
               <small className="truncate" title={v.link?.name}>
-                {v.link && !compatible(v.link.plan, d.model)
+                {v.link && !compatible(v.link.plan, model)
                   ? 'Different device'
                   : v.link?.name || 'Unpaired'}
               </small>
@@ -583,7 +623,7 @@ export function Media({ d }: { d: Deck }) {
           </div>
           <p>
             {shorter
-              ? (d.model === 'glide'
+              ? (model === 'glide'
                   ? 'Set motor speed to zero for the final '
                   : 'Hold the last position for the final ') +
                 asSeconds(gap) +

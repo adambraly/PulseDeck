@@ -1,4 +1,4 @@
-import { check, models } from '../src/engine.ts'
+import { check, models, type Plan, type Limits } from '../src/engine.ts'
 import type { PairProgram } from '../src/pairProject.ts'
 import { strokeBudget, valves, type Stroke } from '../src/glide.ts'
 import {
@@ -53,7 +53,7 @@ export class PairController {
   private readings: PairReading[] = []
   private logs?: PairLogs
   private log?: TimingSession
-  private beginLog(mode: 'manual' | 'studio', at: number) {
+  private beginLog(mode: 'manual' | 'studio' | 'media', at: number) {
     this.log = this.logs?.start(mode, at, {
       ultra: this.ultra.idleReplies,
       glide: this.glide.idleReplies,
@@ -490,6 +490,7 @@ export class PairController {
             ? 'ready'
             : 'off',
       studio: this.studioStatus(),
+      media: this.media && { ...this.media },
       idleReplies: { ultra: this.ultra.idleReplies, glide: this.glide.idleReplies },
       readings: this.readings,
       lastManual: this.lastManual,
@@ -536,6 +537,92 @@ export class PairController {
         models[m] + ' needs an online button feed. Reconnect the pair.',
       )
       check(!this[m].uncertain && !this[m].active && !this[m].loading, models[m] + ' is busy.')
+    }
+  }
+  // The video owns the Ultra clock. Glide stays idle until a separate manual start.
+  private media?: NonNullable<PairState['media']>
+  async playMedia(
+    plan: Plan,
+    limits: Limits,
+    at: number,
+    videoMs: number,
+    original: boolean,
+    valid: () => boolean,
+  ) {
+    check(this.idle && valid(), 'Stop both before starting a video.')
+    this.ready()
+    const ticket = ++this.revision
+    this.media = { glide: 0 }
+    this.lastManual = undefined
+    this.glide.manualHolds = {}
+    this.beginLog('media', at)
+    this.phase = 'starting'
+    this.message = ''
+    this.send()
+    try {
+      await Promise.all(pairModels.map((m) => this[m].pairPreflight()))
+      check(ticket === this.revision && valid(), 'Video start cancelled.')
+      this.ready()
+      await this.ultra.start(plan, limits, at, videoMs, original)
+      check(ticket === this.revision && valid() && this.ultra.active, 'Video start cancelled.')
+      this.since = Date.now()
+      this.phase = 'running'
+      this.send()
+    } catch (error) {
+      if (ticket === this.revision) await this.stop('Video start failed. Check both devices.')
+      throw error
+    }
+  }
+  get videoRunning() {
+    return !!this.media && this.phase === 'running' && this.ultra.active
+  }
+  async seekMedia(at: number) {
+    check(this.videoRunning, 'Start a paired video first.')
+    const ticket = this.revision
+    try {
+      await this.glide.stroke(null)
+      check(ticket === this.revision, 'Seek cancelled.')
+      await this.ultra.seek(at)
+      check(ticket === this.revision, 'Seek cancelled.')
+    } catch (error) {
+      if (ticket === this.revision) await this.stop('Video seek failed. Check both devices.')
+      throw error
+    }
+  }
+  async mediaGlide(action: 'start' | 'edit' | 'stop', speed: number, limits?: Limits) {
+    const current = this.media
+    if (!current || !this.videoRunning) throw Error('Start a paired video first.')
+    const stopping = action === 'stop'
+    if (!stopping) {
+      check(!!limits, 'Check Glide limits.')
+      check(
+        !current.adjusting && !this.holding && !this.ultra.loading,
+        'Wait for the current adjustment.',
+      )
+      check(
+        action === 'start'
+          ? !current.glide && !this.glide.active
+          : !!current.glide && this.glide.gliding,
+        'Glide state changed. Check the controls.',
+      )
+    }
+    // Switching just the Glide off must also cancel a pending speed change.
+    const request = (this.media = { ...current, adjusting: action })
+    this.send()
+    try {
+      if (stopping) await this.glide.stop('Glide stopped.', false, false, true)
+      else
+        await this.glide.drive(
+          { speed, low: 0, high: 100, seconds: 0 },
+          action === 'start' ? limits : undefined,
+        )
+      if (this.media !== request || !this.videoRunning) return
+      this.media = { glide: stopping ? 0 : speed }
+      this.send()
+    } catch (error) {
+      if (this.media === request && this.videoRunning)
+        await this.stop('Glide control failed. Check both devices.')
+      throw error
     }
   }
   async start(values: PairValues, limits: PairLimits) {
@@ -607,7 +694,11 @@ export class PairController {
       return
     }
     check(
-      this.phase === 'running' && !this.run && !this.changing && !this.holding,
+      this.phase === 'running' &&
+        !this.run &&
+        !this.changing &&
+        !this.holding &&
+        (!this.media || (this.media.glide > 0 && !this.media.adjusting && !this.ultra.loading)),
       'Wait for the current adjustment.',
     )
     this.holding = true
@@ -656,6 +747,7 @@ export class PairController {
           this.lastManual = { ultra, glide, low, high }
         }
         this.values = undefined
+        this.media = undefined
         const keep =
           this.preservePause &&
           !this.faults.length &&

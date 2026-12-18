@@ -89,7 +89,7 @@ internal sealed class TimingReader(string directory, DateTimeOffset from, string
         if (kind == "start")
         {
             string mode = Field(row, "mode");
-            if (Number(row, "schema") != 1 || mode is not ("studio" or "manual") ||
+            if (Number(row, "schema") != 1 || mode is not ("studio" or "manual" or "media") ||
                !DateTimeOffset.TryParse(Field(row, "startedUtc"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var origin))
             { c.Ignore = true; ReadError = true; return; }
             c.Origin = origin.ToUniversalTime(); c.Mode = mode;

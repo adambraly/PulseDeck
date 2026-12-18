@@ -60,7 +60,7 @@ internal sealed class Report(DateTimeOffset from, string timingDirectory, string
                        Device("ultra","AI Ultra"),Device("glide","VacuGlide 2")];
         var latest = Reader.Replies.MaxBy(r => r.End);
         string source = latest == null ? "Waiting for paired activity" :
-            (latest.Mode == "studio" ? "Session Studio" : "Manual Drive") + ((now - latest.End).TotalSeconds > 8 ? " · last seen" : " · receiving");
+            (latest.Mode switch { "studio" => "Session Studio", "media" => "Media Center", _ => "Manual Drive" }) + ((now - latest.End).TotalSeconds > 8 ? " · last seen" : " · receiving");
         var slow = Reader.Replies.Where(IsDelay).ToArray();
         var paired = slow.Select(Nearest).OfType<Sample>().Where(s => s.Internet.Ms.HasValue && s.Service.Ms.HasValue).ToArray();
         int fast = paired.Count(s => s.Internet.Ms < 100 && s.Service.Ms < 100);

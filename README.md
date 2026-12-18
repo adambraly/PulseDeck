@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
+**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for Manual Drive, Session Studio and video playback with independent Glide controls. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -96,7 +96,7 @@ With a pair selected in Settings, open **Generator**. Choose **Every third strok
 
 Connect both devices in **Settings**, open **Session studio** and choose **Start both devices**. The first start requires confirmation. PulseDeck uploads the two motor scripts separately, verifies both are paused with looping off, sets both sync offsets to zero and requests playback at the same timestamp. The computer sends the valve requests. Keep PulseDeck open.
 
-Use **Pause both** before dragging the playhead. **Resume both** uses that time after rechecking both loaded scripts. **Stop session**, **Stop both** and `Esc` end the run. Changing a project or switching to Manual Drive requires stopping first. Media Center remains a single-device player.
+Use **Pause both** before dragging the playhead. **Resume both** uses that time after rechecking both loaded scripts. **Stop session**, **Stop both** and `Esc` end the run. Changing a project or switching to Manual Drive requires stopping first. In [Media Center](#paired-video-controls), AI Ultra follows the video and VacuGlide 2 has separate manual controls.
 
 In paired **Manual Drive**, choose **Rate this pairing** during or after a run. Save a 1–10 synchrony score and record resistance separately. The comparison shows your confirmed settings and the timing of valve requests. Ratings stay on this PC and never change the controls.
 
@@ -106,7 +106,7 @@ To keep a [full timing log](docs/paired-devices.md#full-session-timing-logs), tu
 
 ### Automatic Network Check
 
-To investigate delayed replies, turn on **Paired timing logs** and **Automatic Network Check** under **Settings → Playback & privacy**. Each live paired run in Manual Drive or Session Studio starts a background check. It follows pauses and resumes and saves a report after the run ends. Use **Open network reports** in Settings, Manual Drive or Studio’s **Timing check**. Open the newest folder and read `summary.txt`.
+To investigate delayed replies, turn on **Paired timing logs** and **Automatic Network Check** under **Settings → Playback & privacy**. Live paired runs in Manual Drive, Session Studio and Media Center start a background check. A Studio pause keeps the same report. A video pause ends the report and resuming starts a new one. Use **Open network reports** in Settings, Manual Drive or Studio’s **Timing check**. Open the newest folder and read `summary.txt`.
 
 The [Network Check utility](tools/NetworkCheck/README.md) measures the router, Cloudflare and Autoblow’s public endpoint every two seconds. It uses the status replies PulseDeck already receives. Simulation, idle connections and single-device playback do not start it. Check results never change playback or stop limits. See [issue #1](https://github.com/adambraly/PulseDeck/issues/1) for the investigation into intermittent AI Ultra delays.
 
@@ -130,7 +130,18 @@ Media Center has its own playlist and timing offset. Each video keeps its own pl
 
 1. Choose **Add videos**. For automatic pairing, put files such as `Movie.mp4` and `Movie.funscript` in the same folder. You can also select videos and scripts together.
 2. Check the paired filename and duration. An exact name takes priority. PulseDeck can also match a unique file after removing common resolution, frame-rate and release tags. Use **Import script** to resolve ambiguous matches or select a different file. A failed import clears the old pairing.
-3. Choose **Play synced** in simulation or **Start device** when connected. Drag the timeline to seek. AI Ultra and VacuGlide 2 receive a single seek when you release the slider. The video waits briefly for acknowledgment. Pause before seeking with VacuPump.
+3. Choose **Play synced** in simulation, **Start device** with one connected device or **Start Ultra** in Paired Mode. Drag the timeline to seek. When you release the slider the video waits for the synchronized device to confirm the new position. Pause before seeking with VacuPump.
+
+### Paired video controls
+
+With AI Ultra and VacuGlide 2 paired, load a video and a matching Ultra script. **Start Ultra** syncs the Ultra to the video. The Glide remains off. Its controls are beside the video.
+
+- Choose a Glide speed and select **Start Glide**. Speed changes apply during playback. Hold **Stroke −** or **Stroke +** to adjust the valves. Releasing the button requests closure. **Stop Glide** leaves the video and Ultra running.
+- In fullscreen, hover over **VacuGlide 2** to expand the controls. Drag the grip to move the panel, or focus the grip and use the arrow keys. Pin the panel to keep it open. **Stop both** stays visible.
+- Seeking moves only the Ultra script. Pause, video end, playback interruption and **Stop both** request both stops. Resuming the video leaves Glide off until you start it again. Keep both physical controls accessible.
+- To try this without hardware, choose **Try in simulation** during pair setup, then **Play synced** and **Simulate Glide** in Media Center.
+
+[![Paired Media Center with a silent test video and independent Glide speed and stroke controls](docs/screenshots/paired-media.png)](docs/screenshots/paired-media.png)
 
 ### When the timing feels wrong
 
@@ -334,13 +345,14 @@ Use the .NET 10 SDK to package the Windows app with Network Check. The helper re
 | `npm run package` | Typecheck, test and assemble the app and Network Check in `release/PulseDeck`. |
 | `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
 
-Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
+Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Place a silent 30-second WebM at `test-output/paired.webm` to include paired player and fullscreen controls in this test. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
 
 To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
 
 ```powershell
 New-Item -ItemType Directory -Force test-output
 ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 3 -an -c:v libvpx-vp9 test-output/clip.webm
+ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 30 -an -c:v libvpx-vp9 test-output/paired.webm
 ```
 
 ## License

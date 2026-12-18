@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { Controller } from '../desktop/controller.ts'
 import { PairController, clockDelay, clockEstimate } from '../desktop/pair.ts'
 import { defaults } from '../src/engine.ts'
+import { readPlan } from '../src/sync.ts'
 import { savedRating, matchPair, pairLimits, pairCommands, initialPair } from '../src/paired.ts'
 import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
 
@@ -303,6 +304,110 @@ const program = () =>
     limits,
   )
 const permit = () => true
+
+const movie = () => readPlan('test.csv', '0,10\n2000,50\n10000,20\n')
+const startMovie = (pair, at = 0) => pair.playMedia(movie(), defaults, at, 10000, false, permit)
+test('Paired video uploads and seeks only Ultra. Manual speed, holds and Glide stop leave video running', async (t) => {
+  const { logs, files, read } = await logsFixture()
+  await logs.configure(true)
+  const { pair, connect, log, states, starts, uploads } = fake(t, undefined, logs)
+  await connect()
+  await assert.rejects(pair.mediaGlide('start', 15, limits.glide))
+  await startMovie(pair, 100)
+  assert.deepEqual(Object.keys(uploads), ['ultra'])
+  assert.equal(pair.snapshot().media.glide, 0)
+  await assert.rejects(pair.start(initial, limits))
+  await assert.rejects(pair.playStudio(program(), 0, false, permit))
+  await assert.rejects(pair.stroke('minus'))
+  await assert.rejects(pair.mediaGlide('edit', 12, limits.glide))
+  assert.ok(pair.videoRunning)
+  await pair.mediaGlide('start', 17, limits.glide)
+  const hold = pair.stroke('plus')
+  await wait(30)
+  assert.equal(states.glide.strokePlusValve, true)
+  await pair.stroke(null)
+  await hold
+  await pair.mediaGlide('edit', 28, limits.glide)
+  await pair.seekMedia(3500)
+  assert.deepEqual(starts, [
+    ['ultra', 100],
+    ['ultra', 3500],
+  ])
+  assert.equal(states.glide.targetSpeed, 28)
+  assert.equal(states.glide.strokePlusValve, false)
+  await pair.mediaGlide('stop', 0)
+  assert.ok(pair.videoRunning)
+  assert.equal(pair.snapshot().media.glide, 0)
+  assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  assert.ok(!log.some((x) => x.startsWith('glide/sync-script') || x.includes('oscillate')))
+  await pair.stop()
+  const rows = await read((await files())[0])
+  assert.equal(rows[0].mode, 'media')
+  assert.equal(rows.at(-1).event, 'end')
+  assert.equal(pair.snapshot().media, undefined)
+  await startMovie(pair, 3500)
+  assert.equal(pair.snapshot().media.glide, 0)
+  assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  await pair.stop()
+})
+test('Paired movie stop cancels a pending Glide start and blocks a stale speed edit', async (t) => {
+  const { pair, connect, states, defer, log } = fake(t)
+  await connect()
+  await startMovie(pair)
+  let release
+  defer['glide/target-speed'] = new Promise((resolve) => {
+    release = resolve
+  })
+  const start = pair.mediaGlide('start', 20, limits.glide)
+  await wait(25)
+  assert.ok(log.includes('glide/target-speed'))
+  const stopped = pair.stop()
+  release()
+  await Promise.all([assert.rejects(start), stopped])
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  assert.ok(pair.idle)
+  await assert.rejects(pair.mediaGlide('edit', 23, limits.glide))
+})
+test('Hardware stop, timer and a failed paired video seek stop both, including any held valve', async (t) => {
+  const { pair, connect, states, button, fail } = fake(t)
+  await connect()
+  await startMovie(pair)
+  await pair.mediaGlide('start', 17, limits.glide)
+  const held = pair.stroke('minus')
+  await wait(25)
+  button('glide')
+  await held
+  await wait(50)
+  assert.ok(pair.idle)
+  assert.equal(states.glide.strokeMinusValve, false)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  await startMovie(pair, 9800)
+  await pair.mediaGlide('start', 17, limits.glide)
+  await wait(300)
+  assert.ok(pair.idle)
+  assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  await startMovie(pair)
+  await pair.mediaGlide('start', 18, limits.glide)
+  fail.add('ultra/sync-script/start')
+  await assert.rejects(pair.seekMedia(1000))
+  assert.ok(pair.idle)
+  assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
+})
+test('Unconfirmed Glide stop during media interrupts Ultra and preserves the paired interlock', async (t) => {
+  const { pair, connect, states, fail } = fake(t)
+  await connect()
+  await startMovie(pair)
+  await pair.mediaGlide('start', 18, limits.glide)
+  fail.add('glide/target-speed/stop')
+  await assert.rejects(pair.mediaGlide('stop', 0))
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.deepEqual(pair.snapshot().faults, ['glide'])
+  await assert.rejects(startMovie(pair))
+  fail.clear()
+  await pair.stop()
+  assert.ok(pair.idle)
+})
 test('Studio verifies both paused tracks before starting, uses two files, and coordinates pause and seek', async (t) => {
   const { pair, connect, log, states, starts, uploads } = fake(t)
   await connect()

@@ -49,22 +49,34 @@ export function Transport({ d, mode = 'session' }: { d: Deck; mode?: 'session' |
   return (
     <PlayButton
       playing={playing}
-      busy={d.busy}
+      busy={media ? d.mediaBusy : d.busy}
       on={() => void d.play(mode)}
       disabled={
         !playing &&
-        (!!d.warning || !!reason || d.seeking || d.updating || (media && d.playlist.loading))
+        (!!d.warning ||
+          !!reason ||
+          d.seeking ||
+          d.updating ||
+          (media &&
+            (d.playlist.loading ||
+              d.otherPairMode ||
+              d.pair.fault ||
+              (d.pair.live && !d.pair.enabled))))
       }
       label={
-        d.device
-          ? 'Start device'
-          : media
-            ? d.playlist.at
-              ? 'Resume sync'
-              : 'Play synced'
-            : d.at
-              ? 'Resume'
-              : 'Play session'
+        media && d.pair.live
+          ? d.playlist.at
+            ? 'Resume Ultra'
+            : 'Start Ultra'
+          : d.device
+            ? 'Start device'
+            : media
+              ? d.playlist.at
+                ? 'Resume sync'
+                : 'Play synced'
+              : d.at
+                ? 'Resume'
+                : 'Play session'
       }
     />
   )

@@ -93,6 +93,7 @@ export function networkLabel(state: PairState['networkCheck']) {
   }[state]
 }
 export type PairState = {
+  media?: { glide: number; adjusting?: 'start' | 'edit' | 'stop' }
   timingLog: 'off' | 'ready' | 'recording' | 'error'
   networkCheck: 'off' | 'ready' | 'starting' | 'recording' | 'saving' | 'saved' | 'error'
   idleReplies: Record<PairModel, number[]>
