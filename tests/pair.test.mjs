@@ -1,4 +1,7 @@
 import { test } from 'node:test'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PairLogs } from '../desktop/timingLog.ts'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Controller } from '../desktop/controller.ts'
@@ -9,7 +12,7 @@ import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairPro
 
 const limits = pairLimits({ limits: defaults, glideLimits: { ...defaults, speed: 30 } })
 const initial = initialPair(limits)
-function fake(t, clockReply) {
+function fake(t, clockReply, logs) {
   const log = [],
     states = [],
     feeds = {},
@@ -111,7 +114,7 @@ function fake(t, clockReply) {
     )
     return client
   }
-  pair = new PairController(member('ultra'), member('glide'), () => {})
+  pair = new PairController(member('ultra'), member('glide'), () => {}, undefined, logs)
   t.after(() => pair.close())
   async function connect() {
     await Promise.all([pair.ultra.connect(), pair.glide.connect()])
@@ -738,4 +741,146 @@ test('button and failed stop interrupt an active script, neither can resume impl
   await pair.stop()
   assert.equal(starts.length, 2)
   assert.ok(pair.idle)
+})
+
+async function logsFixture() {
+  await mkdir('test-output', { recursive: true })
+  const folder = await mkdtemp(join('test-output', 'timing-test-'))
+  const logs = new PairLogs(folder, 'test')
+  const files = async () => {
+    await logs.flush()
+    return (await readdir(logs.folder))
+      .filter((name) => name.endsWith('.jsonl') && name.startsWith('paired-'))
+      .sort()
+  }
+  const read = async (name) =>
+    (await readFile(join(logs.folder, name), 'utf8'))
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  return { folder, logs, files, read }
+}
+test('Timing files are opt-in, live-readable, private and retain the newest five runs', async () => {
+  const { folder, logs, files, read } = await logsFixture()
+  const baseline = { ultra: [10, 12], glide: [22, 24] }
+  await logs.load()
+  assert.equal(logs.start('manual', 0, baseline), undefined)
+  assert.deepEqual(await readdir(folder), [])
+  await logs.configure(true)
+  const nextLaunch = new PairLogs(folder, 'test')
+  await nextLaunch.load()
+  assert.equal(nextLaunch.enabled, true)
+  const other = join(logs.folder, 'notes.jsonl')
+  await writeFile(other, 'unrelated')
+  for (let i = 0; i < 7; i++) {
+    const log = logs.start('studio', i, baseline)
+    for (let j = 1; j <= 11; j++) {
+      log.checking(j * 1000)
+      log.reading({
+        at: j * 1000,
+        ultra: 31,
+        glide: 45,
+        difference: 1,
+        secret: 'sensitive-sentinel',
+      })
+    }
+    if (i === 0) {
+      const rows = await read((await files())[0])
+      assert.equal(rows.filter((x) => x.event === 'check').length, 11)
+      assert.equal(rows.at(-1).atMs, 11000)
+    }
+    const reply = log.request('ultra', 'sensitive-sentinel', undefined, 'first')
+    reply('ok', 200, {
+      syncScriptCurrentTime: 11001,
+      syncScriptToken: 'sensitive-sentinel',
+      strokePlusValve: 'sensitive-sentinel',
+    })
+    log.finish('sensitive-sentinel', [])
+    await logs.flush()
+    await wait(2)
+  }
+  const names = await files()
+  assert.equal(names.length, 5)
+  assert.equal(await readFile(other, 'utf8'), 'unrelated')
+  const runs = await Promise.all(names.map(read))
+  assert.deepEqual(
+    runs.map((rows) => rows[0].atMs),
+    [2, 3, 4, 5, 6],
+  )
+  assert.ok(!JSON.stringify(runs).includes('sensitive-sentinel'))
+  await logs.configure(false)
+  await nextLaunch.load()
+  assert.equal(nextLaunch.enabled, false)
+  assert.equal(logs.start('studio', 0, baseline), undefined)
+  assert.deepEqual(await files(), names)
+})
+test('Paired logging follows actual requests through pause, seek, resume, manual valves and stop', async (t) => {
+  const { logs, files, read } = await logsFixture()
+  await logs.configure(true)
+  const { pair, connect, log } = fake(t, undefined, logs)
+  await connect()
+  assert.deepEqual(await files(), [])
+  const p = program()
+  const before = log.length
+  await pair.playStudio(p, 850, false, permit)
+  assert.equal(pair.snapshot().timingLog, 'recording')
+  await wait(225)
+  await pair.pauseStudio()
+  await pair.playStudio(p, 5100, true, permit)
+  await pair.stop('Stopped.')
+  const list = await files()
+  assert.equal(list.length, 1)
+  const rows = await read(list[0])
+  assert.equal(rows.filter((r) => r.event === 'check').length, 2)
+  assert.equal(rows.filter((r) => r.event === 'pause').length, 1)
+  assert.equal(rows.find((r) => r.event === 'resume').atMs, 5100)
+  assert.equal(rows.at(-1).reason, 'user_stop')
+  assert.equal(rows.at(-1).outstanding, 0)
+  assert.equal(rows.at(-1).sent, 1)
+  assert.equal(rows.find((r) => r.event === 'cue').result, 'sent')
+  const requests = rows.filter((r) => r.event === 'request')
+  assert.deepEqual(
+    requests.map((r) => r.model + '/' + r.operation),
+    log.slice(before),
+  )
+  for (const r of requests) {
+    const response = rows.find((a) => a.event === 'reply' && a.id === r.id)
+    assert.ok(response.tMs >= r.tMs && response.ms >= 0)
+    assert.equal(response.status, 200)
+  }
+  assert.deepEqual(
+    requests.filter((r) => r.operation.startsWith('valve/')).map((r) => r.open),
+    [true, false],
+  )
+  assert.doesNotMatch(
+    JSON.stringify(rows),
+    /mock-script|fake-ultra|fake-glide|actions|session\.funscript|autoblowapi|x-device-token/i,
+  )
+  await pair.start(initial, limits)
+  const held = pair.stroke('plus')
+  await wait(28)
+  await pair.stroke(null)
+  await held
+  await pair.stop('Stopped.')
+  const manual = await read((await files()).at(-1))
+  assert.equal(manual[0].mode, 'manual')
+  assert.equal(manual.at(-1).checks, 0)
+  assert.deepEqual(
+    manual.filter((r) => r.operation === 'valve/stroke-plus').map((r) => r.open),
+    [true, false],
+  )
+})
+test('A timing log write failure never prevents playback or either stop', async (t) => {
+  const { folder, logs } = await logsFixture()
+  await writeFile(join(folder, 'Timing'), 'blocked folder')
+  await writeFile(join(folder, 'paired-timing.enabled'), '')
+  await logs.load()
+  const { pair, connect, states } = fake(t, undefined, logs)
+  await connect()
+  await pair.playStudio(program(), 0, false, permit)
+  await logs.flush()
+  assert.equal(pair.snapshot().timingLog, 'error')
+  assert.equal(pair.snapshot().phase, 'running')
+  await pair.stop()
+  for (const m of ['ultra', 'glide']) assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
 })

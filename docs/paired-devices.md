@@ -69,6 +69,24 @@ PulseDeck estimates when each device reported its script position using the midp
 
 [![Timing check with a simulated slow reply](screenshots/timing-stop.png)](screenshots/timing-stop.png)
 
+### Full-session timing logs
+
+Choose **Settings → Playback & privacy → Paired timing logs** while idle. This optional setting is separate from playback history and is off on a new profile. Select **Open timing folder** there or in Studio’s **Timing check**. On a standard Windows installation, the folder is `%APPDATA%\PulseDeck\Timing`.
+
+Each confirmed live paired start begins one local JSON Lines file, including attempts that fail during setup. Manual Drive and Session Studio share the five-file limit. A pause, seek and resume stay in the same file. Simulation and single-device playback do not create logs. Turning logging off leaves existing files in place. Starting a sixth run removes the oldest PulseDeck timing file.
+
+Open the newest `paired-*.jsonl` file during playback or after a stop. Each complete line is a JSON object. The filename contains the UTC start time. The `tMs` field counts milliseconds from the start of logging, including pauses. The `atMs` field, where available, gives the estimated position in the script. Use `tMs` to compare valve traffic with clock delays across seeks.
+
+| Event | What to look for |
+| --- | --- |
+| `start` | Mode, app version, start time and up to five prior idle round trips per device. |
+| `request` and `reply` | Match by `id`. Each request records its device and operation. Replies include duration in milliseconds, outcome, HTTP status when available, and relevant script times or valve states. A cancelled request can be the unused part of a retry. An `outstanding` line records how long a request had been waiting when the run ended without its reply. |
+| `check_start`, `retry` and `check` | Match by `check`. The result distinguishes recovery, timeout, unreliable timing and clock disagreement. Positive `ultraLeadMs` means Ultra is ahead. A missing lead means the app could not establish a gap. |
+| `cue` | Planned opening, direction, requested width and whether it was sent or skipped. Compare actual valve requests and replies to see what the app could confirm. |
+| `stopping`, `pause`, `resume` and `end` | Stop category, pause or resume position, final counts and any unconfirmed device stops. An interrupted file can lack an end record. |
+
+The logs do not include device tokens, script identifiers, raw requests or responses, project names, media paths or personal ratings. They contain private activity timestamps and device operations. PulseDeck never uploads them. File writes run separately from device control. A log warning means entries may be incomplete. The app makes no extra device requests for logging.
+
 ### Personal ratings
 
 In paired Manual Drive select **Rate this pairing** to review the current or most recent confirmed settings. Mark synchrony from 1 to 10 and record resistance separately. Compare one change at a time. The same travel range and speeds within five percentage points of each control count as nearby. This is a search filter, independent of device limits. Matches compare settings only. Review the hold counts alongside the score.

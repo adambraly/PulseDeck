@@ -20,6 +20,7 @@ import {
 } from '../src/glide.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
 import { PUMP_POLL_MS, STALE_AFTER_MS, fromInches, pumpSyncIssue } from '../src/pressure.ts'
+import type { TimingSession } from './timingLog.ts'
 const routes = { ultra: 'autoblow', glide: 'vacuglide', pump: 'vacupump' }
 const types = { ultra: 'autoblow-ultra', glide: 'vacuglide', pump: 'vacupump' }
 const servers = new Set(
@@ -98,6 +99,7 @@ export class Controller {
     )
   }
   groupStop?: (reason: string) => Promise<void>
+  timing?: TimingSession
   private manual?: {
     limits: Limits
     seconds: number
@@ -128,22 +130,36 @@ export class Controller {
     this.token = token
     this.device = { model, mode: 'CONNECTING', firmware: '', events: false, hotkey: false }
   }
-  private async request(path: string, body?: object | null, timeout = 5500, cancel?: AbortSignal) {
+  private async request(
+    path: string,
+    body?: object | null,
+    timeout = 5500,
+    cancel?: AbortSignal,
+    attempt?: 'first' | 'retry',
+  ) {
     const form = body instanceof FormData
     const headers: Record<string, string> = { 'x-device-token': this.token }
     if (body && !form) headers['Content-Type'] = 'application/json'
+    const signal = cancel
+      ? AbortSignal.any([cancel, AbortSignal.timeout(timeout)])
+      : AbortSignal.timeout(timeout)
+    const reply = this.timing?.request(
+      this.model,
+      path,
+      (body as { valveState?: unknown } | null)?.valveState,
+      attempt,
+    )
     const response = await this.transport(
       'https://' + this.cluster + '/' + routes[this.model] + '/' + path,
       {
         method: body === undefined ? 'GET' : 'PUT',
         headers,
         redirect: 'error',
-        signal: cancel
-          ? AbortSignal.any([cancel, AbortSignal.timeout(timeout)])
-          : AbortSignal.timeout(timeout),
+        signal,
         body: form ? body : body ? JSON.stringify(body) : undefined,
       },
     ).catch(() => {
+      reply?.(cancel?.aborted ? 'cancelled' : signal.aborted ? 'timeout' : 'network')
       throw Error('Device service unreachable or timed out.')
     })
     const errors: Record<number, string> = {
@@ -151,13 +167,21 @@ export class Controller {
       429: 'Device rate limit reached. Wait before retrying.',
       502: 'Device offline or its server changed. Reconnect.',
     }
-    if (!response.ok)
+    if (!response.ok) {
+      reply?.('http', response.status)
       throw Error(
         errors[response.status] || 'Device service returned HTTP ' + response.status + '.',
       )
-    return await response.json().catch(() => {
+    }
+    const result = await response.json().catch(() => {
+      reply?.(
+        cancel?.aborted ? 'cancelled' : signal.aborted ? 'timeout' : 'invalid_json',
+        response.status,
+      )
       throw Error('Unexpected device response.')
     })
+    reply?.(cancel?.aborted ? 'cancelled' : 'ok', response.status, result)
+    return result
   }
   private read(state: any) {
     check(typeof state?.operationalMode === 'string', 'Device state unavailable.')
@@ -336,11 +360,11 @@ export class Controller {
       this.loading = false
     }
   }
-  async trackClock(signal?: AbortSignal) {
+  async trackClock(signal?: AbortSignal, attempt: 'first' | 'retry' = 'first') {
     const ticket = this.ticket,
       revision = this.valveRevision
     const sent = performance.now()
-    const state = await this.request('state', undefined, 1600, signal)
+    const state = await this.request('state', undefined, 1600, signal, attempt)
     const received = performance.now()
     signal?.throwIfAborted()
     check(ticket === this.ticket && this.active && !this.manual, 'Playback interrupted.')

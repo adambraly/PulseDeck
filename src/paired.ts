@@ -82,6 +82,7 @@ export type PairReading = {
   problem?: string
 }
 export type PairState = {
+  timingLog: 'off' | 'ready' | 'recording' | 'error'
   idleReplies: Record<PairModel, number[]>
   lastManual?: PairSettings
   holds: ManualHolds

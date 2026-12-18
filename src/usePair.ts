@@ -13,6 +13,8 @@ import {
 } from './paired.ts'
 
 export type PairApi = {
+  pairLogSetting: (enabled?: boolean) => Promise<boolean>
+  openTimingFolder: () => Promise<void>
   pairLink: (tokens: PairTokens, remember: boolean) => Promise<PairState>
   pairStudio: (project: PairProject, at: number, resume: boolean) => Promise<PairState>
   pairPause: () => Promise<PairState>
@@ -41,6 +43,22 @@ export function usePair(
   const [requesting, setRequesting] = useState(false)
   const [editing, setEditing] = useState(false)
   const [held, setHeld] = useState<Stroke | null>(null)
+  const [logEnabled, setLogEnabled] = useState<boolean>()
+  const [changingLog, setChangingLog] = useState(false)
+  useEffect(() => {
+    void api.pairLogSetting().then(setLogEnabled).catch(fail)
+  }, [])
+  async function setLogging(value: boolean) {
+    setChangingLog(true)
+    try {
+      setLogEnabled(await api.pairLogSetting(value))
+    } catch (error) {
+      fail(error)
+    } finally {
+      setChangingLog(false)
+    }
+  }
+  const openLogs = () => void api.openTimingFolder().catch(fail)
   const latest = useRef(-1)
   const receiving = useRef(false)
   const sequence = useRef(0)
@@ -277,6 +295,10 @@ export function usePair(
   }
   return {
     state,
+    logEnabled,
+    setLogging,
+    changingLog,
+    openLogs,
     studio,
     studioBusy,
     requesting,

@@ -789,6 +789,12 @@ export function PairedMode({ d }: Props) {
             unavailable.
           </div>
         )}
+        {p.state?.timingLog === 'recording' && <small>Logging paired timing on this PC</small>}
+        {p.state?.timingLog === 'error' && (
+          <small role="status">
+            Timing log may be incomplete. Check the timing folder in Settings.
+          </small>
+        )}
         {!p.fault && (p.editing || p.message) && (
           <small role="status">{p.editing ? 'Updating controls…' : p.message}</small>
         )}

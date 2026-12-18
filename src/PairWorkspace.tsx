@@ -821,7 +821,7 @@ function Transfer({ d }: Props) {
     </>
   )
 }
-function TimingCheck({ state }: { state: PairState }) {
+function TimingCheck({ state, openLogs }: { state: PairState; openLogs: () => void }) {
   const { idleReplies, readings, lastCounts } = state
   const last = readings.at(-1)
   const time = (n?: number) => (n === undefined ? '—' : n + ' ms')
@@ -844,9 +844,26 @@ function TimingCheck({ state }: { state: PairState }) {
           {last ? (state.studio ? 'Live replies' : 'Last run') : 'Idle replies'} · Ultra{' '}
           {reply(last, 'ultra')} · Glide {reply(last, 'glide')}
           {recovered > 0 && ' · ' + recovered + (recovered === 1 ? ' recovery' : ' recoveries')}
+          {state.timingLog === 'recording'
+            ? ' · Logging locally'
+            : state.timingLog === 'error'
+              ? ' · Log error'
+              : ''}
         </span>
       </summary>
       <div className="pp-readings">
+        <div className="apart wrap">
+          <small>
+            {state.timingLog === 'off'
+              ? 'Enable paired timing logs in Settings under Playback & privacy.'
+              : state.timingLog === 'error'
+                ? 'Timing log may be incomplete. Check disk space and folder permissions.'
+                : 'Full timing logs · Last five live paired runs on this PC'}
+          </small>
+          <button type="button" className="textbtn" onClick={openLogs}>
+            Open timing folder <FolderOpen size={14} />
+          </button>
+        </div>
         <small>
           Idle round trips · Last five replies, oldest first. Updated automatically about every 3.5
           seconds while idle. No motion required.
@@ -1102,7 +1119,7 @@ export function PairStudio({ d }: Props) {
             </div>
           </div>
         )}
-        {d.pair.state && <TimingCheck state={d.pair.state} />}
+        {d.pair.state && <TimingCheck state={d.pair.state} openLogs={d.pair.openLogs} />}
         {!d.pair.studioBusy && (
           <div className="row wrap">
             <button

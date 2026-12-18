@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.16.4** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
+**PulseDeck 1.16.5** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -93,6 +93,8 @@ Use **Pause both** before dragging the playhead. **Resume both** uses that time 
 In paired **Manual Drive**, choose **Rate this pairing** during or after a run. Save a 1–10 synchrony score and record resistance separately. The comparison shows your confirmed settings and the timing of valve requests. Ratings stay on this PC and never change the controls.
 
 Expand **Timing check** in paired Session Studio for idle response times and the last six playback checks. When replies are slow or their timing is unreliable, PulseDeck asks both devices for a fresh reading within the same one-second deadline. Only the fresh pair can pass that check. **Recovered** means playback continued with verified script times. Valve cues missed during that wait are skipped. The 250 ms clock gap limit still applies.
+
+To keep a [full timing log](docs/paired-devices.md#full-session-timing-logs), turn on **Settings → Playback & privacy → Paired timing logs**. Use **Open timing folder** in Settings or the expanded Timing check to inspect the last five live paired runs.
 
 **Hardware timing is unverified.** The clock difference shown in Studio compares the two reported script times. Physical position and pressure are unavailable. Network delays can cause missed cues or prevent a software stop. Test without body contact and keep both physical controls within reach. See [paired playback and timing limits](docs/paired-devices.md#live-session-studio) for details.
 
@@ -283,6 +285,7 @@ To update an older speed-only phase session, select VacuGlide 2, open the sessio
 - **On your PC** — PulseDeck keeps settings, sessions and optional history in `pulse.sqlite` under the Windows application data folder. The app does not upload local videos or run analytics.
 - **Private mode** — Clears and disables local playback history. Video sessions and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
 - **Device tokens** — Choose **Remember token** to keep an encrypted copy for the next connection. PulseDeck uses Electron’s `safeStorage` with Windows user encryption. **Forget token** removes the local copy. It does not revoke the token at Autoblow. Keep tokens out of prompts, project files, issues and screenshots.
+- **Paired timing logs** — Off by default. When enabled, these local files include the time of each live paired run, response times, valve activity, and stop reasons. They are separate from playback history, including in private mode. Turn logging off to stop creating files. Delete existing logs from the timing folder.
 - **At Autoblow** — The service can log commands. Autoblow documents [nine-day script storage](https://developers.autoblow.com/guides/mcp/) and a [nine-day lifetime for VacuPump script tokens](https://developers.autoblow.com/reference/http-api-v1-vacupump/). See the [manufacturer’s privacy policy](https://autoblow.com/privacy/).
 
 ## Optional MCP planner

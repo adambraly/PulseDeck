@@ -3,6 +3,8 @@ dist/
 release/
 test-output/
 *.log
+paired-*.jsonl
+paired-timing.enabled
 *.sqlite*
 .env*
 backup-before-*/

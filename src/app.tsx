@@ -120,6 +120,28 @@ function Preferences({ d }: { d: Deck }) {
             stay on this computer.
           </p>
           <div className="apart">
+            Paired timing logs
+            <Switch
+              name="Paired timing logs"
+              checked={!!d.pair.logEnabled}
+              disabled={
+                d.pair.logEnabled === undefined ||
+                d.pair.changingLog ||
+                (d.pair.live && d.pair.state?.phase !== 'idle') ||
+                d.pair.requesting
+              }
+              on={d.pair.setLogging}
+            />
+          </div>
+          <p>
+            Save the last five live paired runs on this PC, including request times, valve commands
+            and stop reasons. This is separate from private playback history. Turning it off keeps
+            existing files.
+          </p>
+          <button className="textbtn fit" onClick={d.pair.openLogs}>
+            Open timing folder <ArrowRight size={14} />
+          </button>
+          <div className="apart">
             Reduce animation{' '}
             <Switch
               name="Reduce animation"

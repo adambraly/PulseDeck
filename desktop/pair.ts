@@ -15,6 +15,7 @@ import {
   type PairValues,
 } from '../src/paired.ts'
 import { Controller } from './controller.ts'
+import type { PairLogs, TimingSession } from './timingLog.ts'
 
 // Check slightly earlier if a scheduled valve command would coincide with
 // the next state request. Never postpone a check or move a valve command.
@@ -50,6 +51,20 @@ export function clockEstimate(ultra: ClockSample, glide: ClockSample) {
 // every awaiting preflight, start and edit, even before its HTTP replies arrive.
 export class PairController {
   private readings: PairReading[] = []
+  private logs?: PairLogs
+  private log?: TimingSession
+  private beginLog(mode: 'manual' | 'studio', at: number) {
+    this.log = this.logs?.start(mode, at, {
+      ultra: this.ultra.idleReplies,
+      glide: this.glide.idleReplies,
+    })
+    for (const model of pairModels) this[model].timing = this.log
+  }
+  private endLog(reason: string) {
+    this.log?.finish(reason, this.faults, this.run)
+    this.log = undefined
+    for (const model of pairModels) this[model].timing = undefined
+  }
   private lastManual?: PairState['lastManual']
   private lastCounts?: PairState['lastCounts']
   private run?: {
@@ -101,6 +116,7 @@ export class PairController {
   // to a clock from the other, even when different devices are slow.
   private async readClocks(ticket: number, reading: PairReading) {
     const r = this.run!
+    this.log?.checking(this.position())
     const started = performance.now()
     r.checkingSince = started
     const cancel = new AbortController()
@@ -112,7 +128,10 @@ export class PairController {
         pairModels.map(async (m) => {
           const sent = performance.now()
           try {
-            const sample = await this[m].trackClock(cancel.signal)
+            const sample = await this[m].trackClock(
+              cancel.signal,
+              times === fresh ? 'retry' : 'first',
+            )
             times[m] = Math.ceil(sample.latency * 2)
             return sample
           } catch (error) {
@@ -148,6 +167,7 @@ export class PairController {
           clearTimeout(retryTimer)
           reading.retry = { original: {}, elapsed: 0 }
           r.retrying = true
+          this.log?.retry()
           this.glide.releasePairPulse()
           this.send()
           if (!cancel.signal.aborted) void round(fresh).then(resolve, reject)
@@ -188,6 +208,7 @@ export class PairController {
       if (ticket !== this.revision) return
       reading.at = Math.min(r.program.end, Math.round(r.at + performance.now() - r.anchor))
       this.readings = [...this.readings.slice(-5), { ...reading, problem }]
+      this.log?.reading({ ...reading, problem })
       r.checkingSince = undefined
       r.retrying = false
     }
@@ -234,6 +255,7 @@ export class PairController {
         // an expired opening. Do not replay anything due during uncertainty.
         const through = Math.max(this.position(), a)
         while (r.cursor < r.program.events.length && r.program.events[r.cursor].start <= through) {
+          this.log?.cue(r.program.events[r.cursor], Math.round(through), 'uncertain')
           r.attempted.add(r.cursor++)
           r.skipped++
           r.uncertain++
@@ -299,12 +321,25 @@ export class PairController {
           r.uncertain++
           if (r.retrying) r.attempted.add(i)
         }
+        this.log?.cue(
+          window,
+          position,
+          uncertain
+            ? 'uncertain'
+            : r.attempted.has(i)
+              ? 'attempted'
+              : position - window.start > 75
+                ? 'late'
+                : 'feed',
+        )
         r.skipped++
         continue
       }
       r.attempted.add(i)
-      if (this.glide.pairPulse(window.side, left)) r.sent++
+      const sent = this.glide.pairPulse(window.side, left)
+      if (sent) r.sent++
       else r.skipped++
+      this.log?.cue(window, position, sent ? 'sent' : 'unavailable')
     }
   }
   async playStudio(program: PairProgram, at: number, resume: boolean, allowStart: () => boolean) {
@@ -354,6 +389,8 @@ export class PairController {
     this.lastCounts = undefined
     this.lastManual = undefined
     this.glide.manualHolds = {}
+    if (resume) this.log?.resume(at)
+    else this.beginLog('studio', at)
     this.phase = 'starting'
     this.message = resume ? 'Checking both paused scripts…' : 'Preparing both scripts…'
     this.send()
@@ -409,7 +446,9 @@ export class PairController {
     glide: Controller,
     notify: (s: PairState) => void,
     invalidateStart: () => void = () => {},
+    logs?: PairLogs,
   ) {
+    this.logs = logs
     this.ultra = ultra
     this.glide = glide
     this.notify = notify
@@ -442,6 +481,13 @@ export class PairController {
   snapshot(): PairState {
     return {
       phase: this.phase,
+      timingLog: this.logs?.failed
+        ? 'error'
+        : this.log
+          ? 'recording'
+          : this.logs?.enabled
+            ? 'ready'
+            : 'off',
       studio: this.studioStatus(),
       idleReplies: { ultra: this.ultra.idleReplies, glide: this.glide.idleReplies },
       readings: this.readings,
@@ -492,6 +538,7 @@ export class PairController {
     check(this.idle, 'Wait until both devices are idle.')
     this.ready()
     const commands = pairCommands(values, limits)
+    this.beginLog('manual', 0)
     const ticket = ++this.revision
     const current = () => check(ticket === this.revision && !this.closed, 'Paired start cancelled.')
     this.phase = 'starting'
@@ -586,6 +633,7 @@ export class PairController {
     clearTimeout(this.monitoring)
     clearTimeout(this.cue)
     clearTimeout(this.timer)
+    this.log?.stopping(reason, this.run?.at)
     this.phase = 'stopping'
     this.message = 'Verifying both stops…'
     this.send()
@@ -610,6 +658,8 @@ export class PairController {
           this.run &&
           this.run.remaining > 0 &&
           this.run.at < this.run.program.end
+        if (keep) this.log?.pause(this.run!.at)
+        else this.endLog(reason)
         if (!keep && this.run) {
           const { sent, skipped, uncertain, recovered } = this.run
           this.lastCounts = { sent, skipped, uncertain, recovered }
@@ -633,6 +683,7 @@ export class PairController {
   }
   close() {
     this.closed = true
+    this.endLog('Exiting.')
     ++this.revision
     this.clockCheck?.abort()
     this.run = undefined

@@ -7,6 +7,7 @@ import {
   safeStorage,
   powerMonitor,
   session,
+  shell,
 } from 'electron'
 import { join } from 'node:path'
 import { readdir, readFile, lstat } from 'node:fs/promises'
@@ -19,6 +20,7 @@ import { strokeName, ruleLabel } from '../src/glide.ts'
 import { Controller } from './controller.ts'
 import { compilePair, type PairProject } from '../src/pairProject.ts'
 import { PairController } from './pair.ts'
+import { PairLogs } from './timingLog.ts'
 import {
   offline,
   pairCommands,
@@ -49,6 +51,7 @@ import {
 } from '../src/engine.ts'
 let win: BrowserWindow, db: DatabaseSync, controller: Controller | undefined
 let pair: PairController | undefined
+let timing: PairLogs
 let studioApproval: string | undefined
 let pairApproval: PairValues | undefined
 const confirmations = new LiveConfirmations()
@@ -141,10 +144,15 @@ async function shutdown() {
   }
   approvedClose = true
   disconnect()
+  // Flush after hardware has stopped. An unavailable drive must not block exit.
+  await Promise.race([timing.flush(), new Promise((resolve) => setTimeout(resolve, 1500))])
   win.destroy()
 }
 async function init() {
   app.setAppUserModelId('PulseDeck.Desktop')
+  timing = new PairLogs(app.getPath('userData'), app.getVersion())
+  await timing.load()
+  timing.reportFailure = () => pair?.changed()
   db = new DatabaseSync(join(app.getPath('userData'), 'pulse.sqlite'))
   db.exec(
     'PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL);',
@@ -282,6 +290,28 @@ async function init() {
     check(Object.hasOwn(models, model), 'Invalid model.')
     db.prepare('DELETE FROM store WHERE key=?').run('key-' + model)
   })
+  handle('pair-log-setting', async (enabled?: boolean) => {
+    if (enabled === undefined) return timing.enabled
+    check(
+      typeof enabled === 'boolean' && !linking && !closing && !confirming && (!pair || pair.idle),
+      'Finish the paired run before changing logging.',
+    )
+    try {
+      await timing.configure(enabled)
+      pair?.changed()
+      return timing.enabled
+    } catch {
+      throw Error('Unable to change paired timing logs. Check folder permissions.')
+    }
+  })
+  handle('pair-log-open', async () => {
+    try {
+      const error = await shell.openPath(await timing.directory())
+      if (error) throw Error()
+    } catch {
+      throw Error('Could not open the local timing folder.')
+    }
+  })
   handle('pair-link', async (tokens: PairTokens, remember = false) => {
     check(
       !pair &&
@@ -366,6 +396,7 @@ async function init() {
         () => {
           ++epoch
         },
+        timing,
       )
       const hotkey = initial?.device.hotkey ?? globalShortcut.register(key, stopNow)
       for (const m of pairModels) members[m].device.hotkey = hotkey

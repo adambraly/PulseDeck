@@ -1002,6 +1002,11 @@ async function pairChecks() {
   await menu.click()
   await tap('Manage connections')
   await win.locator('.connection-panel').waitFor()
+  const logsSwitch = win.getByRole('switch', { name: 'Paired timing logs' })
+  assert.equal(await logsSwitch.getAttribute('aria-checked'), 'false')
+  await logsSwitch.click()
+  await win.locator('[aria-label="Paired timing logs"][aria-checked="true"]').waitFor()
+  await win.locator('.connection-panel').scrollIntoViewIfNeeded()
   assert.equal(await win.locator('aside').getByText('Paired Mode', { exact: true }).count(), 0)
   await snap('pair-choice')
   await tap('Pair two devices')
@@ -1207,6 +1212,7 @@ async function pairChecks() {
   await button('Start both').waitFor()
   assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
   await tap('Session studio')
+  assert.equal(fs.readdirSync(path.join(user, 'Timing')).length, 0)
   await win.locator('.pp-timing summary').click()
   await win.getByText(/Idle round trips/).waitFor()
   await win.locator('.pp-timing summary').click()
@@ -1358,6 +1364,33 @@ async function pairChecks() {
   assert.equal(await win.locator('.pp-slow td').last().innerText(), 'Unavailable')
   await win.locator('.pp-readings').scrollIntoViewIfNeeded()
   await snap('timing-stop')
+  const timingFolder = path.join(user, 'Timing')
+  const logs = fs
+    .readdirSync(timingFolder)
+    .filter((f) => f.endsWith('.jsonl'))
+    .sort()
+  assert.ok(logs.length > 0 && logs.length <= 5)
+  const rawTiming = fs.readFileSync(path.join(timingFolder, logs.at(-1)), 'utf8')
+  assert.doesNotMatch(
+    rawTiming,
+    /mock-ultra|mock-glide|test-ultra|test-glide|Range exchange|syncScriptToken|x-device-token/,
+  )
+  const traceRows = rawTiming
+    .trim()
+    .split('\n')
+    .map((x) => JSON.parse(x))
+  assert.equal(traceRows[0].mode, 'studio')
+  assert.ok(traceRows.some((row) => row.event === 'check' && row.result === 'recovered'))
+  assert.ok(traceRows.some((row) => row.event === 'request' && row.attempt === 'retry'))
+  assert.equal(traceRows.at(-1).event, 'end')
+  assert.equal(traceRows.at(-1).reason, 'deadline')
+  for (const { id } of traceRows.filter((row) => row.event === 'request')) {
+    assert.equal(
+      traceRows.filter((row) => row.id === id && ['reply', 'outstanding'].includes(row.event))
+        .length,
+      1,
+    )
+  }
   await app.evaluate(() => {
     globalThis.dualTest.delay = 0
   })
