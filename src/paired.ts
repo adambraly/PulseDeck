@@ -68,9 +68,12 @@ export function savedRating(r: PairRating): PairRating {
   return { ultra, glide, low, high, score, resistance, valve, holds }
 }
 export type PairPhase = 'paused' | 'idle' | 'starting' | 'running' | 'stopping' | 'fault'
+export const clockRetryMs = 500
 export const maxClockReplyMs = 1000
 export const maxClockDifferenceMs = 250
 export type PairReading = {
+  retry?: { waiting: PairModel[]; used: boolean; elapsed: number }
+  timedOut?: boolean
   at: number
   ultra?: number
   glide?: number
@@ -82,13 +85,14 @@ export type PairState = {
   lastManual?: PairSettings
   holds: ManualHolds
   readings: PairReading[]
-  lastCounts?: { sent: number; skipped: number; uncertain: number }
+  lastCounts?: { sent: number; skipped: number; uncertain: number; recovered: number }
 
   phase: PairPhase
   studio?: {
     at: number
     stamp: number
     drift?: number
+    retrying: boolean
     skipped: number
     sent: number
     duration: number

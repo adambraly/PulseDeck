@@ -9,7 +9,7 @@ import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairPro
 
 const limits = pairLimits({ limits: defaults, glideLimits: { ...defaults, speed: 30 } })
 const initial = initialPair(limits)
-function fake(t) {
+function fake(t, clockReply) {
   const log = [],
     states = [],
     feeds = {},
@@ -104,6 +104,8 @@ function fake(t) {
         if (state.operationalMode === 'SYNC_SCRIPT_PLAYING')
           state.syncScriptCurrentTime =
             Math.round(performance.now() - state.base) + (skew[name] ?? 0)
+        if (clockReply && route === 'state' && state.operationalMode === 'SYNC_SCRIPT_PLAYING')
+          return clockReply(name, { ...state }, options.signal)
         return Response.json(state)
       },
     )
@@ -388,6 +390,180 @@ test('Idle timing reuses status requests and sends no control commands', async (
     assert.equal(log.filter((k) => k === device + '/state').length, 2)
   }
   assert.ok(log.every((k) => /\/(info|state|connected)$/.test(k)))
+})
+// Snapshot the state when the request starts. Deliberately let replies
+// arrive out of order even if the HTTP transport received an abort.
+function delayedClocks(t, delays, mutate = () => {}) {
+  const requests = { ultra: [], glide: [] }
+  const fixture = fake(t, async (name, state, signal) => {
+    const i = requests[name].push(signal) - 1
+    const ms = delays[name][i] ?? 0
+    state.syncScriptCurrentTime += Math.round(ms / 2)
+    state.motorTemperature = 20 + i
+    mutate(name, i, state)
+    if (ms) await wait(ms)
+    return Response.json(state)
+  })
+  return { ...fixture, requests }
+}
+
+for (const [delay, lead] of [
+  [1151, 21],
+  [1300, 218],
+]) {
+  test(
+    'One fresh pair recovers an Ultra delay of ' + delay + ' ms without another start',
+    async (t) => {
+      const { pair, connect, requests, starts, skew, log } = delayedClocks(t, {
+        ultra: [delay, 34],
+        glide: [33, 33],
+      })
+      await connect()
+      skew.glide = lead
+      const p = program()
+      await pair.playStudio({ ...p, events: [] }, 0, false, permit)
+      const s = pair.snapshot()
+      const check = s.readings[0]
+      assert.equal(s.phase, 'running')
+      assert.deepEqual(check.retry.waiting, ['ultra'])
+      assert.equal(check.retry.used, true)
+      assert.ok(check.retry.elapsed >= 490 && check.retry.elapsed < 1000)
+      assert.equal(s.lastCounts.recovered, 1)
+      assert.ok(Math.abs(check.difference + lead) < 25)
+      assert.ok(requests.ultra[0].aborted)
+      assert.equal(requests.ultra.length, 2)
+      assert.equal(requests.glide.length, 2)
+      await wait(delay - 420)
+      const later = pair.snapshot()
+      assert.equal(later.phase, 'running')
+      assert.equal(later.ultra.temp, 21)
+      assert.equal(later.glide.temp, 21)
+      assert.deepEqual(later.readings, s.readings)
+      assert.equal(starts.length, 2)
+      assert.equal(log.filter((k) => k.includes('upload-funscript')).length, 2)
+      assert.ok(!log.some((k) => k.includes('/valve/')))
+      await pair.stop()
+    },
+  )
+}
+test('A first round returning just after retry can still finish within the deadline', async (t) => {
+  const { pair, connect, requests } = delayedClocks(t, { ultra: [610, 850], glide: [33, 10] })
+  await connect()
+  await pair.playStudio({ ...program(), events: [] }, 0, false, permit)
+  const s = pair.snapshot()
+  assert.equal(s.readings[0].retry.used, false)
+  assert.equal(s.ultra.temp, 20)
+  assert.equal(s.glide.temp, 20)
+  assert.equal(requests.ultra.length, 2)
+  assert.ok(requests.ultra[1].aborted)
+  await pair.stop()
+})
+test('Missing replies on opposite devices cannot be mixed across rounds or extend the deadline', async (t) => {
+  const { pair, connect, requests, states } = delayedClocks(t, {
+    ultra: [1300, 24],
+    glide: [34, 840],
+  })
+  await connect()
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /within 1000 ms/)
+  const s = pair.snapshot()
+  assert.ok(pair.idle)
+  assert.equal(s.readings[0].timedOut, true)
+  assert.equal(s.readings[0].ultra, undefined)
+  assert.ok(s.readings[0].glide < 500)
+  assert.ok(s.readings[0].retry.elapsed >= 980 && s.readings[0].retry.elapsed < 1250)
+  for (const m of ['glide', 'ultra']) {
+    assert.equal(requests[m].length, 2)
+    assert.ok(requests[m].every((signal) => signal.aborted))
+    assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
+  }
+})
+test('Clock disagreement on retry or a script change still stops both devices', async (t) => {
+  for (const kind of ['drift', 'script']) {
+    const { pair, connect, states, log } = delayedClocks(
+      t,
+      { ultra: [1200, 30], glide: [33, 35] },
+      (m, i, s) => {
+        if (m === 'glide' && i === 1) {
+          if (kind === 'drift') s.syncScriptCurrentTime += 320
+          else s.syncScriptToken = 'changed'
+        }
+      },
+    )
+    await connect()
+    await assert.rejects(
+      pair.playStudio(program(), 0, false, permit),
+      kind === 'drift' ? /clocks differ/ : /changed script/,
+    )
+    assert.ok(pair.idle)
+    assert.equal(pair.snapshot().lastCounts.recovered, 0)
+    assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+    assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
+    assert.ok(!log.some((k) => k.includes('/valve/')))
+    pair.close()
+  }
+})
+test('Stop during either round cancels outstanding requests and prevents stale playback', async (t) => {
+  for (const elapsed of [125, 615]) {
+    const { pair, connect, requests, starts } = delayedClocks(t, {
+      ultra: [900, 350],
+      glide: [32, 32],
+    })
+    await connect()
+    const starting = assert.rejects(pair.playStudio(program(), 0, false, permit))
+    await wait(elapsed)
+    if (elapsed > 500) assert.ok(pair.snapshot().studio.retrying)
+    await pair.stop()
+    await starting
+    await wait(950 - elapsed)
+    assert.equal(requests.ultra.length, elapsed > 500 ? 2 : 1)
+    assert.ok(requests.ultra.every((signal) => signal.aborted))
+    assert.ok(pair.idle)
+    assert.equal(starts.length, 2)
+    assert.equal(pair.snapshot().readings.length, 0)
+    pair.close()
+  }
+})
+test('A mid-run retry closes an open pulse, skips missed cues and allows only future requests', async (t) => {
+  const { pair, connect, log, states, requests } = delayedClocks(t, {
+    ultra: [0, 1300, 315],
+    glide: [0, 33, 30],
+  })
+  await connect()
+  const p = program()
+  p.events = [
+    { side: 'minus', start: 1720, end: 2100 },
+    { side: 'plus', start: 2200, end: 2390 },
+    { side: 'minus', start: 2520, end: 2890 },
+  ]
+  await pair.playStudio(p, 0, false, permit)
+  await wait(2060)
+  assert.ok(pair.snapshot().studio.retrying)
+  assert.equal(states.glide.strokeMinusValve, false)
+  assert.equal(log.filter((k) => k === 'glide/valve/stroke-minus').length, 2)
+  await wait(660)
+  const s = pair.snapshot()
+  assert.equal(s.phase, 'running')
+  assert.equal(s.lastCounts.recovered, 1)
+  assert.equal(s.lastCounts.uncertain, 1)
+  assert.equal(s.lastCounts.sent, 2)
+  assert.equal(requests.ultra.length, 3)
+  assert.equal(requests.glide.length, 3)
+  assert.ok(!log.includes('glide/valve/stroke-plus'))
+  await pair.stop()
+})
+test('An explicit rate limit never triggers a second attempt', async (t) => {
+  let reads = 0
+  const { pair, connect, states } = fake(t, (name, state) => {
+    reads++
+    return name === 'ultra' ? new Response(null, { status: 429 }) : Response.json(state)
+  })
+  await connect()
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /rate limit/)
+  await wait(550)
+  assert.equal(reads, 2)
+  assert.equal(pair.snapshot().readings[0].retry, undefined)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
 })
 test('A slow reply records the device, measured round trip and failed check after both stops', async (t) => {
   const { pair, connect, states } = fake(t)

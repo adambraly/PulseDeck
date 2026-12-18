@@ -2,6 +2,7 @@ import { check, models } from '../src/engine.ts'
 import type { PairProgram } from '../src/pairProject.ts'
 import { strokeBudget, valves, type Stroke } from '../src/glide.ts'
 import {
+  clockRetryMs,
   maxClockDifferenceMs,
   maxClockReplyMs,
   type PairReading,
@@ -50,6 +51,8 @@ export class PairController {
     uncertainty: number
     uncertain: number
     checkingSince?: number
+    retrying: boolean
+    recovered: number
     cursor: number
     sent: number
     skipped: number
@@ -57,6 +60,7 @@ export class PairController {
     remaining: number
     started?: number
   }
+  private clockCheck?: AbortController
   private monitoring?: ReturnType<typeof setTimeout>
   private cue?: ReturnType<typeof setTimeout>
   private preservePause = false
@@ -77,40 +81,103 @@ export class PairController {
       duration: r.program.end,
       stamp: Date.now(),
       drift: r.drift,
+      retrying: r.retrying,
       skipped: r.skipped,
       sent: r.sent,
+    }
+  }
+  // Both rounds share a deadline. A clock from one round is never matched
+  // to a clock from the other, even when different devices are slow.
+  private async readClocks(ticket: number, reading: PairReading) {
+    const r = this.run!
+    const started = performance.now()
+    r.checkingSince = started
+    const cancel = new AbortController()
+    this.clockCheck = cancel
+    const original: Partial<Record<PairModel, number>> = {}
+    const round = async (retry: boolean) => {
+      const times: typeof original = retry ? {} : original
+      const samples = await Promise.all(
+        pairModels.map(async (m) => {
+          const sent = performance.now()
+          try {
+            const sample = await this[m].trackClock(cancel.signal)
+            times[m] = Math.ceil(sample.latency * 2)
+            return sample
+          } catch (error) {
+            throw Error(
+              models[m] +
+                ' check failed after ' +
+                Math.ceil(performance.now() - sent) +
+                ' ms. ' +
+                (error as Error).message,
+            )
+          }
+        }),
+      )
+      return { samples, times, retry }
+    }
+    const timeout = () => {
+      reading.timedOut = true
+      const missing = pairModels.filter((m) => original[m] === undefined)
+      const names = missing.map((m) => models[m]).join(' and ') || 'Device pair'
+      return Error(
+        names + ' did not return a complete timing check within ' + maxClockReplyMs + ' ms.',
+      )
+    }
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await new Promise<Awaited<ReturnType<typeof round>>>((resolve, reject) => {
+        cancel.signal.addEventListener('abort', () => reject(Error('Studio stopped.')), {
+          once: true,
+        })
+        deadline = setTimeout(() => reject(timeout()), maxClockReplyMs)
+        retryTimer = setTimeout(() => {
+          if (ticket !== this.revision || cancel.signal.aborted) return
+          if (performance.now() - started >= maxClockReplyMs) return reject(timeout())
+          reading.retry = {
+            waiting: pairModels.filter((m) => original[m] === undefined),
+            used: false,
+            elapsed: 0,
+          }
+          r.retrying = true
+          this.glide.releasePairPulse()
+          this.send()
+          if (!cancel.signal.aborted) void round(true).then(resolve, reject)
+        }, clockRetryMs)
+        void round(false).then(resolve, reject)
+      })
+      if (ticket !== this.revision) throw Error('Studio stopped.')
+      if (performance.now() - started > maxClockReplyMs) throw timeout()
+      Object.assign(reading, result.times)
+      if (reading.retry) reading.retry.used = result.retry
+      return result.samples
+    } catch (error) {
+      Object.assign(reading, original)
+      throw error
+    } finally {
+      if (reading.retry) reading.retry.elapsed = Math.round(performance.now() - started)
+      clearTimeout(retryTimer)
+      clearTimeout(deadline)
+      if (this.clockCheck === cancel) this.clockCheck = undefined
+      cancel.abort()
     }
   }
   private async align(ticket: number, first: boolean) {
     const r = this.run
     if (!r || ticket !== this.revision) throw Error('Studio stopped.')
     const reading: PairReading = { at: 0 }
-    const read = async (m: PairModel) => {
-      const sent = performance.now()
-      try {
-        const sample = await this[m].trackClock()
-        reading[m] = Math.ceil(sample.latency * 2)
-        return sample
-      } catch (error) {
-        throw Error(
-          models[m] +
-            ' check failed after ' +
-            Math.ceil(performance.now() - sent) +
-            ' ms. ' +
-            (error as Error).message,
-        )
-      }
-    }
-    r.checkingSince = performance.now()
     const record = (problem?: string) => {
       if (ticket !== this.revision) return
       reading.at = Math.min(r.program.end, Math.round(r.at + performance.now() - r.anchor))
       this.readings = [...this.readings.slice(-5), { ...reading, problem }]
       r.checkingSince = undefined
+      r.retrying = false
     }
     let a: number, drift: number, now: number, latency: number
     try {
-      const [ultra, glide] = await Promise.all(pairModels.map(read))
+      const [ultra, glide] = await this.readClocks(ticket, reading)
       now = performance.now()
       if (ticket !== this.revision) throw Error('Studio stopped.')
       latency = Math.max(ultra.latency, glide.latency)
@@ -138,6 +205,19 @@ export class PairController {
       check(a < r.program.end && b < r.program.end, 'A paired script ended.')
       if (!first)
         check(a > r.at && b > r.at - maxClockDifferenceMs, 'A script clock stopped progressing.')
+      ultra.commit()
+      glide.commit()
+      if (reading.retry) {
+        r.recovered++
+        // Clock correction may move the playhead across cues or back into
+        // an expired opening. Do not replay anything due during uncertainty.
+        const through = Math.max(this.position(), a)
+        while (r.cursor < r.program.events.length && r.program.events[r.cursor].start <= through) {
+          r.attempted.add(r.cursor++)
+          r.skipped++
+          r.uncertain++
+        }
+      }
       record()
     } catch (error) {
       record((error as Error).message)
@@ -185,7 +265,8 @@ export class PairController {
       const uncertain =
         left <= r.uncertainty ||
         now - r.synced > 3000 ||
-        (r.checkingSince !== undefined && now - r.checkingSince > maxClockReplyMs)
+        r.retrying ||
+        (r.checkingSince !== undefined && now - r.checkingSince >= clockRetryMs)
       if (
         r.attempted.has(i) ||
         position - window.start > 75 ||
@@ -193,7 +274,10 @@ export class PairController {
         !this.ultra.device.events ||
         !this.glide.device.events
       ) {
-        if (uncertain) r.uncertain++
+        if (uncertain) {
+          r.uncertain++
+          if (r.retrying) r.attempted.add(i)
+        }
         r.skipped++
         continue
       }
@@ -226,6 +310,8 @@ export class PairController {
           uncertainty: Infinity,
           uncertain: 0,
           checkingSince: undefined,
+          retrying: false,
+          recovered: 0,
           cursor: 0,
           sent: 0,
           skipped: 0,
@@ -242,6 +328,7 @@ export class PairController {
     r.at = at
     r.drift = undefined
     r.checkingSince = undefined
+    r.retrying = false
     this.readings = []
     this.lastCounts = undefined
     this.lastManual = undefined
@@ -340,7 +427,12 @@ export class PairController {
       lastManual: this.lastManual,
       holds: this.glide.manualHolds,
       lastCounts: this.run
-        ? { sent: this.run.sent, skipped: this.run.skipped, uncertain: this.run.uncertain }
+        ? {
+            sent: this.run.sent,
+            skipped: this.run.skipped,
+            uncertain: this.run.uncertain,
+            recovered: this.run.recovered,
+          }
         : this.lastCounts,
       sequence: this.version,
       ultra: { ...this.ultra.device },
@@ -462,8 +554,10 @@ export class PairController {
     if (this.pendingStop) return this.pendingStop
     if (this.idle || this.closed) return Promise.resolve()
     ++this.revision
+    this.clockCheck?.abort()
     this.preservePause = pause && this.phase === 'running' && !!this.run
     if (this.run) {
+      this.run.retrying = false
       this.run.at = this.position()
       if (this.run.started !== undefined) this.run.remaining -= performance.now() - this.run.started
       this.run.started = undefined
@@ -496,8 +590,8 @@ export class PairController {
           this.run.remaining > 0 &&
           this.run.at < this.run.program.end
         if (!keep && this.run) {
-          const { sent, skipped, uncertain } = this.run
-          this.lastCounts = { sent, skipped, uncertain }
+          const { sent, skipped, uncertain, recovered } = this.run
+          this.lastCounts = { sent, skipped, uncertain, recovered }
           this.run = undefined
         }
         this.phase = this.faults.length ? 'fault' : keep ? 'paused' : 'idle'
@@ -519,6 +613,7 @@ export class PairController {
   close() {
     this.closed = true
     ++this.revision
+    this.clockCheck?.abort()
     this.run = undefined
     clearTimeout(this.cue)
     clearTimeout(this.monitoring)

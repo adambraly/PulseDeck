@@ -22,7 +22,13 @@ import {
   Upload,
 } from 'lucide-react'
 import { clock, shapes, uid, type Shape } from './engine.ts'
-import { maxClockDifferenceMs, maxClockReplyMs, type PairState } from './paired.ts'
+import {
+  clockRetryMs,
+  maxClockDifferenceMs,
+  maxClockReplyMs,
+  type PairReading,
+  type PairState,
+} from './paired.ts'
 import { pulseTiming, strokeName, ruleLabel, type Stroke } from './glide.ts'
 import {
   pairFrame,
@@ -820,7 +826,11 @@ function TimingCheck({ state }: { state: PairState }) {
   const { idleReplies, readings, lastCounts } = state
   const last = readings.at(-1)
   const time = (n?: number) => (n === undefined ? '—' : n + ' ms')
-  const latest = (m: 'ultra' | 'glide') => (last ? last[m] : idleReplies[m].at(-1))
+  const reply = (reading: PairReading | undefined, m: 'ultra' | 'glide') =>
+    reading?.timedOut && reading[m] === undefined
+      ? 'No reply'
+      : time(reading ? reading[m] : idleReplies[m].at(-1))
+  const recovered = lastCounts?.recovered ?? 0
   const idle = (m: 'ultra' | 'glide') =>
     idleReplies[m].length ? idleReplies[m].join(' → ') + ' ms' : 'Waiting…'
   return (
@@ -833,7 +843,8 @@ function TimingCheck({ state }: { state: PairState }) {
         <b>Timing check</b>
         <span>
           {last ? (state.studio ? 'Live replies' : 'Last run') : 'Idle replies'} · Ultra{' '}
-          {time(latest('ultra'))} · Glide {time(latest('glide'))}
+          {reply(last, 'ultra')} · Glide {reply(last, 'glide')}
+          {recovered > 0 && ' · ' + recovered + (recovered === 1 ? ' recovery' : ' recoveries')}
         </span>
       </summary>
       <div className="pp-readings">
@@ -853,6 +864,7 @@ function TimingCheck({ state }: { state: PairState }) {
                   <th>Script time ≈</th>
                   <th>Ultra reply</th>
                   <th>Glide reply</th>
+                  <th>Check</th>
                   <th>Estimated lead</th>
                 </tr>
               </thead>
@@ -860,8 +872,27 @@ function TimingCheck({ state }: { state: PairState }) {
                 {readings.map((r, i) => (
                   <tr key={i} className={r.problem ? 'pp-slow' : ''}>
                     <td>{ms(r.at)}</td>
-                    <td>{time(r.ultra)}</td>
-                    <td>{time(r.glide)}</td>
+                    <td>{reply(r, 'ultra')}</td>
+                    <td>{reply(r, 'glide')}</td>
+                    <td>
+                      {r.problem ? 'Stopped' : r.retry ? 'Recovered' : 'OK'}
+                      {r.retry && (
+                        <>
+                          {' '}
+                          · {time(r.retry.elapsed)}
+                          <br />
+                          <small>
+                            Waited for{' '}
+                            {r.retry.waiting.length === 2
+                              ? 'both'
+                              : r.retry.waiting[0] === 'ultra'
+                                ? 'Ultra'
+                                : 'Glide'}
+                            {!r.problem && (r.retry.used ? ' · retry' : ' · first replies')}
+                          </small>
+                        </>
+                      )}
+                    </td>
                     <td>
                       {r.difference === undefined
                         ? 'Unavailable'
@@ -882,8 +913,9 @@ function TimingCheck({ state }: { state: PairState }) {
           </>
         )}
         <small>
-          Playback stops if either reply exceeds {maxClockReplyMs} ms or the estimated script gap
-          exceeds {maxClockDifferenceMs} ms. Idle checks measure response times only.
+          After {clockRetryMs} ms, PulseDeck checks both clocks once more. Both checks share a{' '}
+          {maxClockReplyMs} ms deadline. Playback stops if neither check finishes in time or the
+          estimated gap exceeds {maxClockDifferenceMs} ms.
         </small>
       </div>
     </details>
@@ -983,7 +1015,9 @@ export function PairStudio({ d }: Props) {
             <div>
               <b>
                 {d.pair.studio
-                  ? d.pair.message
+                  ? d.pair.studio.retrying
+                    ? 'Rechecking both clocks…'
+                    : d.pair.message
                   : d.pair.requesting
                     ? 'Waiting for confirmation…'
                     : d.pair.playing
@@ -994,13 +1028,15 @@ export function PairStudio({ d }: Props) {
               </b>
               <small>
                 {d.pair.studio
-                  ? d.pair.paused
-                    ? t && q.at >= t.duration
-                      ? 'Move the playhead before the end to resume.'
-                      : 'Resume both from ' + ms(q.at) + ' or move the playhead.'
-                    : d.pair.running
-                      ? 'Pause both to seek.'
-                      : 'Keep both power controls accessible.'
+                  ? d.pair.studio.retrying
+                    ? 'Valve requests are on hold. Missed cues will be skipped.'
+                    : d.pair.paused
+                      ? t && q.at >= t.duration
+                        ? 'Move the playhead before the end to resume.'
+                        : 'Resume both from ' + ms(q.at) + ' or move the playhead.'
+                      : d.pair.running
+                        ? 'Pause both to seek.'
+                        : 'Keep both power controls accessible.'
                   : 'Live timing is unverified. Test without body contact. Positions are estimates.'}
               </small>
               {d.pair.studio?.drift !== undefined && (

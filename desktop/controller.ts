@@ -128,7 +128,7 @@ export class Controller {
     this.token = token
     this.device = { model, mode: 'CONNECTING', firmware: '', events: false, hotkey: false }
   }
-  private async request(path: string, body?: object | null, timeout = 5500) {
+  private async request(path: string, body?: object | null, timeout = 5500, cancel?: AbortSignal) {
     const form = body instanceof FormData
     const headers: Record<string, string> = { 'x-device-token': this.token }
     if (body && !form) headers['Content-Type'] = 'application/json'
@@ -138,7 +138,9 @@ export class Controller {
         method: body === undefined ? 'GET' : 'PUT',
         headers,
         redirect: 'error',
-        signal: AbortSignal.timeout(timeout),
+        signal: cancel
+          ? AbortSignal.any([cancel, AbortSignal.timeout(timeout)])
+          : AbortSignal.timeout(timeout),
         body: form ? body : body ? JSON.stringify(body) : undefined,
       },
     ).catch(() => {
@@ -334,22 +336,35 @@ export class Controller {
       this.loading = false
     }
   }
-  async trackClock() {
+  async trackClock(signal?: AbortSignal) {
     const ticket = this.ticket,
       revision = this.valveRevision
     const sent = performance.now()
-    const state = await this.request('state', undefined, 1600)
+    const state = await this.request('state', undefined, 1600, signal)
     const received = performance.now()
+    signal?.throwIfAborted()
     check(ticket === this.ticket && this.active && !this.manual, 'Playback interrupted.')
     this.checkTrack(state, 'SYNC_SCRIPT_PLAYING')
     const ms = state.syncScriptCurrentTime
     check(Number.isSafeInteger(ms) && ms >= 0, models[this.model] + ' script time unavailable.')
-    if (revision === this.valveRevision && !this.hold?.pending && !this.hold?.released) {
-      if (this.model === 'glide')
-        check(valves(state) === (this.hold?.side ?? 'closed'), 'Unexpected valve state.')
-      this.read(state)
+    const stable = () =>
+      revision === this.valveRevision && !this.hold?.pending && !this.hold?.released
+    const canRead = stable()
+    if (canRead && this.model === 'glide')
+      check(valves(state) === (this.hold?.side ?? 'closed'), 'Unexpected valve state.')
+    // A response can belong to a losing attempt. Publish only the accepted
+    // pair and never overwrite valve state that changed during the check.
+    return {
+      ms,
+      mid: (sent + received) / 2,
+      latency: (received - sent) / 2,
+      commit: () => {
+        if (ticket === this.ticket && canRead && stable()) this.read(state)
+      },
     }
-    return { ms, mid: (sent + received) / 2, latency: (received - sent) / 2 }
+  }
+  releasePairPulse() {
+    if (this.groupStop && this.sequence && !this.manual && this.hold?.pulse) this.hold.release()
   }
   pairPulse(side: Stroke, width: number) {
     if (

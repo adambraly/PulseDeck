@@ -1177,6 +1177,15 @@ async function pairChecks() {
         else throw Error('Unexpected command')
       }
       if (
+        test.slowUltra &&
+        model === 'ultra' &&
+        route === 'state' &&
+        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
+      ) {
+        test.slowUltra = false
+        await new Promise((resolve) => setTimeout(resolve, 1300))
+      }
+      if (
         test.delay &&
         model === 'glide' &&
         route === 'state' &&
@@ -1323,10 +1332,25 @@ async function pairChecks() {
   await tap('Start both devices')
   await button('Pause both').waitFor()
   await app.evaluate(() => {
+    globalThis.dualTest.slowUltra = true
+  })
+  await win
+    .locator('.pp-timing summary')
+    .getByText(/1 recovery/)
+    .waitFor()
+  await button('Pause both').waitFor()
+  await win.locator('.pp-timing summary').click()
+  await win
+    .locator('.pp-timing')
+    .getByText(/Waited for Ultra · retry/)
+    .waitFor()
+  await win.locator('.pp-readings').scrollIntoViewIfNeeded()
+  await snap('timing-recovered')
+  await app.evaluate(() => {
     globalThis.dualTest.delay = 1100
   })
   await win
-    .getByText(/VacuGlide 2 reply took/)
+    .getByText(/VacuGlide 2 did not return a complete timing check/)
     .first()
     .waitFor()
   await win.locator('.pp-slow').waitFor()
