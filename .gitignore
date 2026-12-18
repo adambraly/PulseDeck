@@ -5,6 +5,10 @@ test-output/
 *.log
 paired-*.jsonl
 paired-timing.enabled
+NetworkChecks/
+tools/NetworkCheck/bin/
+tools/NetworkCheck/obj/
+tools/NetworkCheck/test-dist/
 *.sqlite*
 .env*
 backup-before-*/

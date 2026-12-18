@@ -96,6 +96,8 @@ Expand **Timing check** in paired Session Studio for idle response times and the
 
 To keep a [full timing log](docs/paired-devices.md#full-session-timing-logs), turn on **Settings → Playback & privacy → Paired timing logs**. Use **Open timing folder** in Settings or the expanded Timing check to inspect the last five live paired runs.
 
+The optional [Network Check utility](tools/NetworkCheck/README.md) compares those replies with the router, a public internet connection and Autoblow’s public endpoint. Run it alongside PulseDeck for 5, 10 or 15 minutes. It works during paired Manual Drive even if you leave the settings alone. It sends no device commands. Its reports stay in a separate local folder until you delete them.
+
 **Hardware timing is unverified.** The clock difference shown in Studio compares the two reported script times. Physical position and pressure are unavailable. Network delays can cause missed cues or prevent a software stop. Test without body contact and keep both physical controls within reach. See [paired playback and timing limits](docs/paired-devices.md#live-session-studio) for details.
 
 ## Session Studio and Library

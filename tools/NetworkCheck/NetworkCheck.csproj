@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>network.ico</ApplicationIcon>
+    <PathMap>$(MSBuildProjectDirectory)=/tools/NetworkCheck</PathMap>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <DebugType>embedded</DebugType>
+    <AssemblyName>PulseDeck Network Check</AssemblyName>
+    <RootNamespace>PulseDeck.NetworkCheck</RootNamespace>
+    <Version>1.0.0</Version>
+    <DefineConstants Condition="'$(DiagnosticTests)'=='true'">$(DefineConstants);DIAGNOSTIC_TESTS</DefineConstants>
+    <Company>PulseDeck</Company>
+    <Description>Independent network timing and paired log comparison for PulseDeck</Description>
+  </PropertyGroup>
+</Project>
