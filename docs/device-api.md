@@ -2,9 +2,11 @@
 
 [Future local control design](local-control.md) · [Example Ultra exchange](examples/ultra-playback.json) · [Project home](../README.md)
 
-**PulseDeck 1.5.0 · Reviewed 17 December 2026**
+**PulseDeck cloud connection · Reviewed 17 December 2026**
 
 For an AI Ultra, the app can check which script is loaded, whether it is playing and how far its clock has advanced. The public response has no field for the measured physical position of the moving part. The VacuPump has a different interface and does return a pressure measurement.
+
+[Paired Mode](paired-devices.md) maintains an independent connection and button stream for each device. It checks both states before issuing separate motor commands. The timing diagram uses planned travel and does not read physical position or pressure.
 
 ## Start with a single seek
 
@@ -92,7 +94,7 @@ Most [Ultra commands](https://developers.autoblow.com/reference/http-api-v1-auto
 | [VacuGlide 2](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) | `targetSpeed`, `strokePlusValve`, `strokeMinusValve`, `syncScriptCurrentTime` | Speed target, valve states and script time. These fields do not give absolute piston position. |
 | [VacuPump](https://developers.autoblow.com/reference/http-api-v1-vacupump/) | `targetVacuumKpa`, `currentVacuumKpa`, `syncScriptPositionMs`, `syncScriptSectionIndex` | The requested and measured vacuum are separate values in signed kPa. The last two fields identify script time and the active exercise. |
 
-**What the UI does with these fields.** [Controller.read](../desktop/controller.ts) maps the model-specific script time to the internal `Device.position` field. Despite the name, this value is a time. [Media Center](../src/useDeck.ts) drives its timeline from the video clock. The [session preview](../src/dashboard.tsx) calculates position from the plan. PulseDeck 1.5 does not continuously correct drift from reported script times.
+**What the UI does with these fields.** [Controller.read](../desktop/controller.ts) maps the model-specific script time to the internal `Device.position` field. Despite the name, this value is a time. [Media Center](../src/useDeck.ts) drives its timeline from the video clock. The [session preview](../src/dashboard.tsx) calculates position from the plan. PulseDeck does not continuously correct drift from reported script times.
 
 The controller normally requests state every 3.5 seconds for Ultra and VacuGlide 2 and every second for VacuPump. Requests can be delayed or skipped while another operation is pending. The [pressure display](../src/pressure.ts) expires readings after three seconds. On Ultra and VacuGlide 2 a separate server-sent event stream reports button presses. A button event is not a position sample.
 
@@ -106,7 +108,7 @@ The [Ultra script format and upload reference](https://developers.autoblow.com/r
 | Prepared upload contents | Yes, after [playback preparation](../src/sync.ts) and any chosen limits. |
 | Loaded script identifier, playback state and time | Yes, from the service. |
 | Converted Ultra bytes, byte layout, version and integrity rules | No documented return field or download operation in the public Ultra V1 API reviewed here. |
-| Stored VacuPump exercises | A separate `GET /vacupump/sync-script/info/:token` operation returns structured exercise data, duration and count. PulseDeck 1.5 does not call it. It gives no Ultra binary information. |
+| Stored VacuPump exercises | A separate `GET /vacupump/sync-script/info/:token` operation returns structured exercise data, duration and count. PulseDeck does not call it. It gives no Ultra binary information. |
 
 The device downloads the prepared file over a separate connection. PulseDeck can inspect its own requests and replies, which contain no copy of that file. The [local control proposal](local-control.md) lists ways a supported interface could avoid that dependency.
 

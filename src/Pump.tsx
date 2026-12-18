@@ -121,11 +121,14 @@ export function PumpMeter({ d }: { d: Deck }) {
   const sensor = device ? pressureReading(device, Date.now()) : undefined
   const manual = d.drivePlaying || (!d.owner && d.page === 6) || !!device?.releasing
   const media = d.mediaPlaying || (!d.owner && d.inMedia)
-  const plan = media ? d.playlist.item?.link?.plan : d.plan
-  const at = media ? d.playlist.at : d.at
+  const idle = !d.owner && [2, 4, 5].includes(d.page)
+  const plan = idle ? undefined : media ? d.playlist.item?.link?.plan : d.plan
+  const at = Math.max(0, media ? d.playlist.at + d.mediaLimits.offset : d.at + d.limits.offset)
   const phase = plan?.pump && plan.phases.length ? locate(plan, at).s : undefined
   const preview = !phase
-    ? '—'
+    ? idle
+      ? 'Idle'
+      : '—'
     : phase.shape === 'Hold'
       ? phase.level
         ? vacuumLabel(phase.level)
@@ -163,19 +166,23 @@ export function PumpMeter({ d }: { d: Deck }) {
         <strong>{sensor?.target ?? (manual ? applied : preview)}</strong>
       </div>
       <div>
-        <small>{manual ? 'Manual setting' : media ? 'Script peak' : 'Session peak'}</small>
+        <small>
+          {idle ? 'Playback' : manual ? 'Manual setting' : media ? 'Script peak' : 'Session peak'}
+        </small>
         <strong
           className={
             manual ? 'zone-' + zone(d.pumpTarget) : peak ? 'zone-' + zone(inches(peak)) : ''
           }
         >
-          {manual
-            ? device?.releasing
-              ? 'Releasing…'
-              : manualTarget
-            : peak === undefined
-              ? '—'
-              : vacuumLabel(peak)}
+          {idle
+            ? 'Idle'
+            : manual
+              ? device?.releasing
+                ? 'Releasing…'
+                : manualTarget
+              : peak === undefined
+                ? '—'
+                : vacuumLabel(peak)}
         </strong>
       </div>
       <div className={'pump-limit zone-' + zone(inches(d.limits.vacuum))}>

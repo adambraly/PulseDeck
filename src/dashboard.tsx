@@ -17,7 +17,9 @@ import {
   RotateCcw,
   SquareActivity,
 } from 'lucide-react'
-import { defaults, sample, clock, duration, models } from './engine.ts'
+import { planLabel, profiles, phaseLabel } from './profiles.ts'
+import { valveLabel } from './glide.ts'
+import { locate, defaults, sample, clock, duration, models } from './engine.ts'
 import { vacuumLabel } from './pressure.ts'
 import { VacuumLimit } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
@@ -79,6 +81,7 @@ export function Covers({ d, items }: { d: Deck; items: Deck['list'] }) {
         <Cover
           key={p.id}
           plan={p}
+          detail={planLabel(p, d.model)}
           pick={() => d.pick(p)}
           fav={d.data.favorites.includes(p.id)}
           toggle={() => d.favorite(p.id)}
@@ -125,8 +128,15 @@ export function Dashboard({ d }: { d: Deck }) {
       : d.applied
         ? d.applied.speed +
           '% speed' +
-          (d.model === 'ultra' ? ' · ' + d.applied.low + '–' + d.applied.high + '% travel' : '')
+          (d.model === 'ultra'
+            ? ' · ' + d.applied.low + '–' + d.applied.high + '% travel'
+            : d.device
+              ? ' · ' + valveLabel(d.device)
+              : '')
         : 'Speed & travel'
+  const profile = profiles[d.model]
+  const paired = clip?.link?.plan
+  const mediaText = paired && !d.mediaPrepared.issue ? planLabel(paired, d.model) : profile.media
   const state = d.owner ? (d.device ? 'Live' : 'Playing') : d.now ? 'Paused' : 'Ready'
   const mode = drive ? 'Manual Drive' : media ? 'Media Center' : 'Session studio'
   const cards = [
@@ -135,10 +145,7 @@ export function Dashboard({ d }: { d: Deck }) {
       name: 'Session studio',
       icon: SlidersVertical,
       detail: plan.title,
-      info:
-        clock(duration(plan)) +
-        ' · ' +
-        (plan.points ? 'Imported motion' : plan.phases.length + ' phases'),
+      info: clock(duration(plan)) + ' · ' + planLabel(plan, d.model),
       color: '#ff816a',
     },
     {
@@ -151,7 +158,7 @@ export function Dashboard({ d }: { d: Deck }) {
           ? 'Hold a vacuum target'
           : d.model === 'ultra'
             ? 'Speed & travel'
-            : 'Motor speed',
+            : 'Speed & stroke',
       info: drive
         ? total
           ? clock(Math.max(0, total - elapsed)) + ' left'
@@ -164,13 +171,7 @@ export function Dashboard({ d }: { d: Deck }) {
       name: 'Media Center',
       icon: Clapperboard,
       detail: clip?.name ?? 'Add a local video',
-      info: clip
-        ? d.mediaPrepared.issue
-          ? 'Check pairing'
-          : d.original
-            ? 'Original motion'
-            : 'Paired'
-        : 'Video & script sync',
+      info: clip ? (d.mediaPrepared.issue ? 'Check pairing' : mediaText) : profile.media,
       color: '#b298ff',
     },
   ]
@@ -184,17 +185,28 @@ export function Dashboard({ d }: { d: Deck }) {
         <div className="hero-top">
           <div className="eyebrow">
             <AudioLines size={18} />
-            {state} · {mode}
+            {state} · {mode} · {models[d.model]}
           </div>
           {session && <Favorite d={d} />}
         </div>
         <h2 title={title}>{title || 'Untitled'}</h2>
         {session ? (
-          <Stats plan={plan} />
+          <div className="row hero-session-stats">
+            <Stats plan={plan} />
+            <small className="truncate">
+              {plan.points
+                ? planLabel(plan, d.model)
+                : phaseLabel(
+                    locate(plan, Math.max(0, at + limits.offset)).s,
+                    d.model,
+                    limits.speed,
+                  )}
+            </small>
+          </div>
         ) : (
           <div className="stats">
             <Radio />
-            {drive ? manualText : d.original ? 'Original motion' : 'Synced playback'}
+            {drive ? manualText : mediaText}
             <i />
             <Timer />
             {drive && !total ? 'No timer' : clock(total)}
@@ -289,13 +301,18 @@ export function Dashboard({ d }: { d: Deck }) {
                 aria-label="Reset controls"
                 disabled={locked}
                 onClick={() =>
-                  adjust({
-                    speed: defaults.speed,
-                    low: defaults.low,
-                    high: defaults.high,
-                    vacuum: 0,
-                    offset: 0,
-                  })
+                  adjust(
+                    d.pump
+                      ? { vacuum: 0, offset: 0 }
+                      : d.model === 'glide'
+                        ? { speed: defaults.speed, offset: 0 }
+                        : {
+                            speed: defaults.speed,
+                            low: defaults.low,
+                            high: defaults.high,
+                            offset: 0,
+                          },
+                  )
                 }
               >
                 <RotateCcw size={16} />
@@ -342,7 +359,11 @@ export function Dashboard({ d }: { d: Deck }) {
             <div className="apart">
               <h2>
                 <Layers3 />
-                Session phases
+                {d.pump
+                  ? 'Pressure phases'
+                  : d.model === 'glide'
+                    ? 'Speed & valves'
+                    : 'Motion phases'}
               </h2>
               <button className="textbtn" onClick={() => go(1)}>
                 Edit <ChevronRight size={14} />
@@ -364,7 +385,7 @@ export function Dashboard({ d }: { d: Deck }) {
           View library <ArrowRight size={15} />
         </button>
       </div>
-      <Covers d={d} items={d.list.filter((p) => p.id !== plan.id || d.pump).slice(0, 3)} />
+      <Covers d={d} items={d.starters.filter((p) => p.id !== plan.id).slice(0, 3)} />
     </div>
   )
 }

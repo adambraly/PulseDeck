@@ -23,7 +23,8 @@ import {
 } from 'lucide-react'
 import { PumpMeter } from './Pump.tsx'
 import type { Deck } from './useDeck.ts'
-import { duration, clock, clamp } from './engine.ts'
+import { profiles, hasValves, compatible } from './profiles.ts'
+import { models, duration, clock, clamp } from './engine.ts'
 import { asSeconds, fitEligible, showTime, tolerance } from './sync.ts'
 import { Range, Dual, Switch, Modal, StopButton } from './ui.tsx'
 import { Transport } from './dashboard.tsx'
@@ -181,6 +182,7 @@ export function Media({ d }: { d: Deck }) {
     clip = q.item,
     link = clip?.link
   const length = link ? duration(link.original) : 0
+  const profile = profiles[d.model]
   const blocked = d.mediaPrepared.issue
   const canExpand = !!(d.inMedia && clip && !blocked && !d.warning && (!d.owner || d.mediaPlaying))
   const { full, toggle, idle } = useFullscreen(canExpand, d.mediaPlaying, d.note)
@@ -193,7 +195,13 @@ export function Media({ d }: { d: Deck }) {
   const open = () => files.current?.click()
   const pair = () => scripts.current?.click()
   const shorter = !!clip && length < clip.ms
-  const endChange = asSeconds(gap) + (shorter ? ' hold at the end' : ' trimmed from the end')
+  const endChange =
+    asSeconds(gap) +
+    (shorter
+      ? d.model === 'glide'
+        ? ' stopped at the end'
+        : ' hold at the end'
+      : ' trimmed from the end')
   return (
     <div className="stack media-center" hidden={!d.inMedia}>
       <input
@@ -202,7 +210,7 @@ export function Media({ d }: { d: Deck }) {
         hidden
         multiple
         ref={files}
-        accept="video/*,.mkv,.funscript,.csv,.pulse.json"
+        accept={d.pump ? 'video/*,.mkv,.pulse.json' : 'video/*,.mkv,.funscript,.csv,.pulse.json'}
         onChange={(e) => {
           void q.add(Array.from(e.target.files || []))
           e.target.value = ''
@@ -227,8 +235,11 @@ export function Media({ d }: { d: Deck }) {
         </button>
         <button className="secondary" onClick={pair} disabled={d.mediaLocked}>
           <FileUp />
-          Import script
+          {d.pump ? 'Import pressure project' : 'Import script'}
         </button>
+        <small className="media-model">
+          {models[d.model]} · {profile.media}
+        </small>
       </div>
       <section
         className={'panel player' + (full ? ' fullscreen' : '') + (full && idle ? ' idle' : '')}
@@ -238,7 +249,9 @@ export function Media({ d }: { d: Deck }) {
             {d.pump ? (
               <PumpMeter d={d} />
             ) : (
-              <span>{d.device ? 'Device connected' : 'Simulation'}</span>
+              <span>
+                {d.device ? 'Live' : 'Simulation'} · {models[d.model]}
+              </span>
             )}
             <StopButton on={() => void d.stop()} />
           </div>
@@ -282,10 +295,7 @@ export function Media({ d }: { d: Deck }) {
             <button className="empty-video" disabled={d.mediaLocked} onClick={open}>
               <Film size={36} />
               <strong>Choose a local video</strong>
-              <p>
-                Matching scripts in the same folder, including common resolution tags, pair
-                automatically.
-              </p>
+              <p>{profile.formats}. Matching files in the same folder pair automatically.</p>
               <small>
                 You can also select videos and scripts together. The playlist clears on exit.
               </small>
@@ -372,7 +382,7 @@ export function Media({ d }: { d: Deck }) {
             <div className="file-line pairing">
               <Link2 />
               <span className="truncate" title={link?.name}>
-                {link?.name || 'No script paired'}
+                {link?.name || (d.pump ? 'No pressure project paired' : 'No script paired')}
               </span>
               {link && <small>{link.kind}</small>}
               {link && <small title={showTime(length)}>{clock(length)}</small>}
@@ -397,27 +407,43 @@ export function Media({ d }: { d: Deck }) {
                       ? 'Original timing · ' + endChange
                       : 'Paired' + (gap ? ' · ' + asSeconds(gap) + ' difference' : ''))}
               </span>
-              {link && (link.kind === 'Fitted' || fitEligible(link.original, clip.ms)) && (
-                <button
-                  disabled={d.mediaLocked}
-                  className="textbtn"
-                  onClick={() => (link.kind === 'Fitted' ? q.fit() : d.show('fit'))}
-                >
-                  <Scaling size={15} />
-                  {link.kind === 'Fitted' ? 'Undo fit' : 'Fit to video'}
-                </button>
-              )}
+              {link &&
+                compatible(link.plan, d.model) &&
+                (link.kind === 'Fitted' || fitEligible(link.original, clip.ms)) && (
+                  <button
+                    disabled={d.mediaLocked}
+                    className="textbtn"
+                    onClick={() => (link.kind === 'Fitted' ? q.fit() : d.show('fit'))}
+                  >
+                    <Scaling size={15} />
+                    {link.kind === 'Fitted' ? 'Undo fit' : 'Fit to video'}
+                  </button>
+                )}
               {blocked && (
                 <button className="textbtn" disabled={d.mediaLocked} onClick={pair}>
-                  {link ? 'Replace' : 'Pair script'}
+                  {link ? 'Replace' : d.pump ? 'Pair project' : 'Pair script'}
                   <ChevronRight size={14} />
                 </button>
               )}
             </div>
+            {link && !blocked && d.pump && (
+              <div className="source-hint">
+                Pressure routine · Vacuum limit applies · Pause before seeking
+              </div>
+            )}
+            {link && !blocked && d.model === 'glide' && (
+              <div className="source-hint">
+                {hasValves(link.plan)
+                  ? 'Timed valves enabled · Keep PulseDeck open'
+                  : 'Motor speed only · Both valves closed'}
+              </div>
+            )}
             {link && !blocked && !d.pump && (
               <div className="source-hint">
                 {d.original
-                  ? 'Original motion · Full script speed and travel · Dashboard limits off'
+                  ? d.model === 'glide'
+                    ? 'Original motion · Full script speed · Dashboard limits off'
+                    : 'Original motion · Full script speed and travel · Dashboard limits off'
                   : d.mediaOptions.custom
                     ? 'Media limits active · ' +
                       d.mediaLimits.speed +
@@ -449,8 +475,9 @@ export function Media({ d }: { d: Deck }) {
                 <div>
                   <strong>Custom media limits</strong>
                   <p>
-                    Off sends the original script timing and positions for device conversion. Turn
-                    on to limit speed and travel separately.
+                    {d.model === 'glide'
+                      ? 'VacuGlide 2 uses script speed. Turn on to limit speed for media playback. Only PulseDeck projects with timed valves add stroke adjustments.'
+                      : 'Off sends the original script timing and positions for device conversion. Turn on to limit speed and travel separately.'}
                   </p>
                 </div>
                 <Switch
@@ -528,7 +555,9 @@ export function Media({ d }: { d: Deck }) {
               </button>
               <span className="spacer" />
               <small className="truncate" title={v.link?.name}>
-                {v.link?.name || 'Unpaired'}
+                {v.link && !compatible(v.link.plan, d.model)
+                  ? 'Different device'
+                  : v.link?.name || 'Unpaired'}
               </small>
               <button
                 className="icon"
@@ -554,7 +583,11 @@ export function Media({ d }: { d: Deck }) {
           </div>
           <p>
             {shorter
-              ? 'Hold the last position for the final ' + asSeconds(gap) + ' of video.'
+              ? (d.model === 'glide'
+                  ? 'Set motor speed to zero for the final '
+                  : 'Hold the last position for the final ') +
+                asSeconds(gap) +
+                ' of video.'
               : 'Trim the final ' + asSeconds(gap) + ' of the script at the video end.'}{' '}
             All earlier cues keep their exact timestamps. The source file stays unchanged.
           </p>

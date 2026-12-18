@@ -175,6 +175,7 @@ function mock(model = 'ultra', override = {}) {
   const log = [],
     events = [],
     state = { operationalMode: model === 'pump' ? 'IDLE' : 'ONLINE_CONNECTED', currentVacuumKpa: 0 }
+  if (model === 'glide') Object.assign(state, { strokePlusValve: false, strokeMinusValve: false })
   const type = { ultra: 'autoblow-ultra', glide: 'vacuglide', pump: 'vacupump' }[model]
   const cluster = 'us-east-1.autoblowapi.com'
   const paused = model === 'pump' ? 'SYNC_PAUSED' : 'SYNC_SCRIPT_PAUSED'

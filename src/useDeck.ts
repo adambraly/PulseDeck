@@ -1,10 +1,14 @@
+import type { Stroke, Automation, PulseSetting } from './glide.ts'
+import { compatible } from './profiles.ts'
+import { starterPlans } from './recipes.ts'
 import { manualCeiling, pumpSyncIssue } from './pressure.ts'
+import { usePair, type PairApi } from './usePair.ts'
 import { usePlaylist } from './usePlaylist.ts'
 import { seekVideo, checkLength, blockReason, compilePlayback, readPlan } from './sync.ts'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import {
-  factory,
   defaults,
+  factory,
   compile,
   uid,
   validate,
@@ -21,7 +25,7 @@ import {
 } from './engine.ts'
 declare global {
   interface Window {
-    pulse: {
+    pulse: PairApi & {
       drafts: () => Promise<{ plans: Plan[]; config: string }>
       load: () => Promise<{ data: Saved | null; remembered: string[] }>
       save: (s: Saved) => Promise<void>
@@ -34,13 +38,17 @@ declare global {
         at: number,
         videoMs?: number,
         original?: boolean,
+        buttonResume?: boolean,
       ) => Promise<Device>
       drive: (settings: Drive, limits?: Limits) => Promise<Device>
+      automation: (setting: PulseSetting) => Promise<boolean>
+      stroke: (side: Stroke | null, pulse?: Automation) => Promise<void>
+      strokeHeld: () => void
       seek: (at: number) => Promise<Device>
       companion: (
         file: File,
       ) => Promise<{ name: string; text: string } | { problem: string } | null>
-      stop: () => Promise<Device | undefined>
+      stop: (pause?: boolean) => Promise<Device | undefined>
       fullscreen: (enabled: boolean) => Promise<boolean>
       heartbeat: () => void
       listen: (fn: (type: string, device: Device, message?: string) => void) => void
@@ -64,6 +72,10 @@ const blank: Saved = {
   favorites: [],
   reduce: false,
 }
+function limitsFor(data: Saved, model: Model) {
+  if (model === 'pump') return { ...(data.pumpLimits ?? data.limits), vacuum: data.limits.vacuum }
+  return model === 'glide' ? (data.glideLimits ?? data.limits) : data.limits
+}
 const api = window.pulse
 export function exportFile(name: string, data: string) {
   const a = document.createElement('a')
@@ -78,9 +90,11 @@ export function useDeck() {
     [data, setData] = useState<Saved>(blank),
     [ready, setReady] = useState(false),
     [remembered, setRemembered] = useState<string[]>([])
+  const [usingSavedToken, setUsingSavedToken] = useState(false)
   const [model, setModel] = useState<Model>('ultra'),
     [device, setDevice] = useState<Device | null>(null)
-  const [plan, setPlan] = useState<Plan>(factory[0]),
+  const drafts = useRef<Partial<Record<Model, Plan>>>({})
+  const [plan, setPlan] = useState<Plan>(() => starterPlans('ultra', defaults)[0]),
     [sessionAt, setSessionAt] = useState(0),
     [owner, setOwner] = useState<Mode | null>(null),
     [busy, setBusy] = useState(false)
@@ -110,9 +124,14 @@ export function useDeck() {
     setDevice(next)
     return true
   }
-  const pump = model === 'pump',
-    limits = data.limits
-  const list = [...data.plans, ...factory].filter((p) => !!p.pump === pump)
+  const pump = model === 'pump'
+  const limits = useMemo(
+    () => limitsFor(data, model),
+    [model, data.limits, data.pumpLimits, data.glideLimits],
+  )
+  const starters = useMemo(() => starterPlans(model, limits), [model, limits])
+  const oldFavorites = factory.filter((p) => data.favorites.includes(p.id) && compatible(p, model))
+  const list = [...data.plans.filter((p) => compatible(p, model)), ...starters, ...oldFavorites]
   const note = (msg: string) => {
     setToast(msg)
     clearTimeout(delay.current)
@@ -125,10 +144,41 @@ export function useDeck() {
     )
   const patch = (s: Partial<Saved>) => setData((d) => ({ ...d, ...s }))
   const [pumpTarget, setPumpTarget] = useState(0)
+  const pair = usePair(
+    data,
+    device,
+    !!owner || busy || !!warning,
+    (saved) => {
+      if (saved.length) setRemembered((list) => Array.from(new Set([...list, ...saved])))
+      u.live = false
+      bookmark.current = null
+      setDevice(null)
+      setUsingSavedToken(false)
+      setPaused(null)
+      setPumpTarget(0)
+    },
+    note,
+    fail,
+  )
   const adjust = (next: Partial<Limits>) => {
-    if (!playing && !drivePlaying && !(pump && mediaPlaying) && !busy && !warning) {
+    if (
+      !pair.engaged &&
+      !playing &&
+      !drivePlaying &&
+      !(pump && mediaPlaying) &&
+      !busy &&
+      !warning
+    ) {
       if (next.vacuum !== undefined && pumpTarget > manualCeiling(next.vacuum)) setPumpTarget(0)
-      patch({ limits: { ...limits, ...next } })
+      const updated = { ...limits, ...next }
+      if (pump) patch({ pumpLimits: updated, limits: { ...data.limits, vacuum: updated.vacuum } })
+      else if (model === 'glide') patch({ glideLimits: updated })
+      else
+        patch({
+          limits: updated,
+          glideLimits: data.glideLimits ?? data.limits,
+          pumpLimits: data.pumpLimits ?? data.limits,
+        })
     }
   }
   const favorite = (id: string) =>
@@ -137,7 +187,7 @@ export function useDeck() {
         ? data.favorites.filter((f) => f !== id)
         : [id, ...data.favorites],
     })
-  const playlist = usePlaylist(pump, note)
+  const playlist = usePlaylist(model, note)
   const { item: clip, media } = playlist
   const inMedia = page === 3
   const [driveAt, setDriveAt] = useState(0),
@@ -145,12 +195,25 @@ export function useDeck() {
   const [updating, setUpdating] = useState(false),
     [seeking, setSeeking] = useState(false)
   const [paused, setPaused] = useState<Mode | null>(null)
+  const bookmark = useRef<{
+    mode: 'session' | 'media'
+    plan: Plan
+    url?: string
+    limits: string
+  } | null>(null)
   const mediaOptions = useMemo(
-    () => data.mediaOptions ?? { custom: false, speed: 40, low: 15, high: 85 },
-    [data.mediaOptions],
+    () =>
+      (model === 'glide' ? data.glideMedia : undefined) ??
+      data.mediaOptions ?? { custom: false, speed: 40, low: 15, high: 85 },
+    [model, data.mediaOptions, data.glideMedia],
   )
   const setMediaOptions = (options: NonNullable<Saved['mediaOptions']>) => {
-    if (!mediaLocked) patch({ mediaOptions: options })
+    if (!mediaLocked)
+      patch(
+        model === 'glide'
+          ? { glideMedia: options }
+          : { mediaOptions: options, glideMedia: data.glideMedia ?? mediaOptions },
+      )
   }
   const playing = owner === 'session',
     mediaPlaying = owner === 'media',
@@ -191,9 +254,9 @@ export function useDeck() {
       return { issue: (e as Error).message }
     }
   }, [clip, pump, track, mediaLimits, model, mediaEnd, original, manualOnly])
-  const locked = playing || busy || !!warning
-  const mediaLocked = mediaPlaying || busy || !!warning || playlist.loading
-  const deviceLocked = !!owner || busy || !!warning || playlist.loading
+  const locked = playing || busy || !!warning || pair.engaged
+  const mediaLocked = mediaPlaying || busy || !!warning || playlist.loading || pair.engaged
+  const deviceLocked = !!owner || busy || !!warning || playlist.loading || pair.engaged
   const liveSeek = !device || !pump
   const go = (next: number) => navigate(next)
   const mark = (b: boolean) => {
@@ -215,7 +278,7 @@ export function useDeck() {
           : {
               ...d,
               history: [
-                { title: plan.title, ms, time: Date.now(), live: u.live },
+                { title: plan.title, ms, time: Date.now(), live: u.live, model },
                 ...d.history,
               ].slice(0, 100),
             },
@@ -231,6 +294,24 @@ export function useDeck() {
   function release(reset = false) {
     const old = u.owner
     if (!old) return
+    bookmark.current = null
+    if (!reset && u.live && model === 'ultra' && old !== 'drive') {
+      const movie = old === 'media'
+      const source = movie ? track : plan
+      const time = movie
+        ? (media.current?.currentTime ?? 0) * 1000
+        : u.base + performance.now() - u.stamp
+      const end = movie ? mediaEnd : sessionEnd
+      if (source && time >= 0 && Math.round(time) < end && !u.seeking) {
+        setTime(old, Math.round(time))
+        bookmark.current = {
+          mode: old,
+          plan: source,
+          url: movie ? clip?.url : undefined,
+          limits: JSON.stringify(movie ? mediaLimits : limits),
+        }
+      }
+    }
     if (old === 'session') u.elapsed += Math.max(0, u.time - u.base)
     u.owner = null
     setOwner(null)
@@ -247,6 +328,7 @@ export function useDeck() {
   }
   function begin(mode: Mode, t: number) {
     release()
+    bookmark.current = null
     u.stamp = performance.now()
     u.base = t
     u.owner = mode
@@ -255,10 +337,12 @@ export function useDeck() {
     setOwner(mode)
   }
   async function stop(reset = true) {
+    if (pair.engaged) return pair.stop()
     if (u.queued) return false
     const ticket = ++u.epoch
     const old = u.owner
-    const needsStop = u.live && (u.busy || !!warning || !!old)
+    const needsStop = u.live && (u.busy || !!warning || !!old || !!bookmark.current)
+    if (reset) bookmark.current = null
     if (old) release(reset)
     else if (reset) {
       const target = paused ?? (inMedia ? 'media' : page === 6 ? 'drive' : 'session')
@@ -272,7 +356,7 @@ export function useDeck() {
       u.stop = true
       mark(true)
       try {
-        const stopped = await api.stop()
+        const stopped = await api.stop(!reset && !!bookmark.current)
         if (stopped && u.live) observe(stopped)
         setWarning('')
       } catch (e) {
@@ -288,6 +372,7 @@ export function useDeck() {
     return ticket === u.epoch
   }
   async function drive(settings: Drive, update = false) {
+    if (pair.engaged) return note('Return to one device in Settings before starting playback.')
     if (u.busy || u.seeking || warning || u.updating || update !== (u.owner === 'drive')) return
     const ticket = update ? u.epoch : ++u.epoch
     if (update) {
@@ -318,7 +403,44 @@ export function useDeck() {
       } else if (ticket === u.epoch) mark(false)
     }
   }
-  async function play(mode: 'session' | 'media' = 'session') {
+  function deviceButton(pausing: boolean) {
+    if (pausing) {
+      // Stop the local clock immediately. The controller independently stops
+      // the motor, verifies the device and then clears busy via its notice.
+      if (u.owner === 'media' || u.owner === 'session') {
+        ++u.epoch
+        release(false)
+        mark(true)
+      }
+      return
+    }
+    const saved = bookmark.current
+    if (
+      !saved ||
+      paused !== saved.mode ||
+      u.owner ||
+      u.busy ||
+      u.seeking ||
+      warning ||
+      dialog ||
+      model !== 'ultra'
+    )
+      return
+    const movie = saved.mode === 'media'
+    const position = movie ? playlist.at : sessionAt
+    if (
+      saved.plan !== (movie ? track : plan) ||
+      (movie && saved.url !== clip?.url) ||
+      saved.limits !== JSON.stringify(movie ? mediaLimits : limits) ||
+      Math.round(position) >= (movie ? mediaEnd : sessionEnd)
+    ) {
+      bookmark.current = null
+      return note('Playback changed. Review it in PulseDeck before resuming.')
+    }
+    void play(saved.mode, true)
+  }
+  async function play(mode: 'session' | 'media' = 'session', buttonResume = false) {
+    if (pair.engaged) return note('Return to one device in Settings before starting playback.')
     if (u.owner === mode) return stop(false)
     if (u.busy || u.seeking || u.updating || warning) return
     const isMedia = mode === 'media'
@@ -351,6 +473,7 @@ export function useDeck() {
           start,
           isMedia ? mediaEnd : undefined,
           isMedia && original,
+          buttonResume,
         )
         if (ticket !== u.epoch) return
         started = true
@@ -441,6 +564,10 @@ export function useDeck() {
     }
   }
   function shortcut() {
+    if (pair.engaged) {
+      if (pair.playing) void pair.stop()
+      return
+    }
     if (u.owner) return stop(u.owner === 'drive')
     if (page === 6) return note('Select Start in Manual Drive.')
     return play(inMedia ? 'media' : 'session')
@@ -449,7 +576,7 @@ export function useDeck() {
     if (locked) return note('Stop playback before loading another session.')
     try {
       validate(p)
-      check(!!p.pump === pump, 'Select the matching device type in Settings.')
+      check(compatible(p, model), 'Select the matching device type in Settings.')
     } catch (e) {
       return fail(e)
     }
@@ -460,7 +587,8 @@ export function useDeck() {
   function update(p: Plan) {
     if (locked) return
     setPlan(p)
-    setTime('session', 0)
+    // Keep the timeline and highlighted row in place during Studio edits.
+    setTime('session', Math.min(sessionAt, duration(p)))
   }
   function save(p = plan) {
     try {
@@ -491,6 +619,7 @@ export function useDeck() {
   function exportPlan(format: string) {
     try {
       validate(plan)
+      check(compatible(plan, model), 'Check the selected device.')
       if (format === 'project')
         return exportFile(plan.title + '.pulse.json', JSON.stringify(plan, null, 2))
       const result = compile(plan, limits, model)
@@ -511,10 +640,10 @@ export function useDeck() {
   }
   function switchModel(m: Model) {
     if (deviceLocked || device) return
-    if (pump !== (m === 'pump')) {
-      clear()
-      setPlan(m === 'pump' ? factory.at(-1)! : factory[0])
-    }
+    if (m === model) return
+    drafts.current[model] = plan
+    clear()
+    setPlan(drafts.current[m] ?? starterPlans(m, limitsFor(data, m))[0])
     setPumpTarget(0)
     setModel(m)
   }
@@ -528,8 +657,19 @@ export function useDeck() {
       setPumpTarget(0)
       u.live = true
       observe(d)
-      if (keep) setRemembered([...new Set([...remembered, model])])
-      note('Connected. Each live start requires confirmation.')
+      setUsingSavedToken(keep || !token.trim())
+      if (keep) setRemembered((old) => [...new Set([...old, model])])
+      bookmark.current = null
+      if (!data.uploadNoticeShown) patch({ uploadNoticeShown: true })
+      note(
+        'Connected. ' +
+          (data.confirmEveryStart
+            ? 'Confirm every live start. '
+            : 'Confirm the first live start. ') +
+          (data.uploadNoticeShown
+            ? ''
+            : 'Autoblow stores uploaded scripts for 9 days. Videos stay local.'),
+      )
     } catch (e) {
       fail(e)
     } finally {
@@ -544,7 +684,9 @@ export function useDeck() {
       await api.unlink()
       clear()
       setPumpTarget(0)
+      bookmark.current = null
       u.live = false
+      setUsingSavedToken(false)
       setDevice(null)
       setWarning('')
       note('Returned to simulation.')
@@ -555,17 +697,26 @@ export function useDeck() {
     }
   }
   async function forget() {
-    await api.forget(model)
-    setRemembered(remembered.filter((m) => m !== model))
-    note('Saved credential removed.')
+    if (u.busy || !remembered.includes(model)) return
+    try {
+      await api.forget(model)
+      setRemembered((old) => old.filter((m) => m !== model))
+      setUsingSavedToken(false)
+      note('Saved token removed from this PC.')
+    } catch (error) {
+      fail(error)
+    }
   }
-  const action = useRef({ shortcut, stop, release })
-  action.current = { shortcut, stop, release }
+  const action = useRef({ shortcut, stop, release, deviceButton })
+  action.current = { shortcut, stop, release, deviceButton }
   useEffect(() => {
     api
       .load()
       .then(({ data, remembered }) => {
-        if (data) setData(data)
+        if (data) {
+          setData(data)
+          setPlan(starterPlans('ultra', limitsFor(data, 'ultra'))[0])
+        }
         setRemembered(remembered)
         setReady(true)
       })
@@ -574,6 +725,10 @@ export function useDeck() {
     const ping = setInterval(() => api.heartbeat(), 1000)
     api.listen((type, d, message) => {
       if (!u.live || !observe(d)) return
+      if (type === 'button-pausing' || type === 'button-resume') {
+        action.current.deviceButton(type === 'button-pausing')
+        return
+      }
       if (type === 'handoff') {
         action.current.release()
         return
@@ -655,14 +810,18 @@ export function useDeck() {
     limits,
     adjust,
     remembered,
+    usingSavedToken,
     ready,
     at: sessionAt,
     playing,
-    busy,
+    pair,
+    busy: busy || pair.engaged,
+    starting: busy,
     locked,
     prepared,
     toast,
     note,
+    fail,
     warning,
     dialog,
     show,
@@ -673,6 +832,7 @@ export function useDeck() {
     stop,
     seek,
     list,
+    starters,
     pick,
     save,
     update,
@@ -704,6 +864,7 @@ export function useDeck() {
     playlist,
     reason: prepared.issue,
     liveSeek,
+    manualOnly,
     seeking,
     interrupted,
     inMedia,

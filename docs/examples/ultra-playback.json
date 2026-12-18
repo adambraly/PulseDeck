@@ -1,5 +1,5 @@
 {
-  "example": "PulseDeck 1.5.0 | Ultra sync playback | synthetic data only",
+  "example": "PulseDeck | Ultra sync playback | synthetic data only",
   "scope": "Request methods, paths and decoded bodies from the controller with a simulated service. All HTTP statuses, replies, tokens and times are invented. No network or device was used.",
   "notes": "Only the main command sequence is shown. Authentication, multipart boundaries, background polling and the separate event feed are omitted. Times use milliseconds.",
   "steps": [

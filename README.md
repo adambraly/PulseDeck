@@ -1,10 +1,10 @@
 # PulseDeck
 
-PulseDeck is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Adjust a device in real time, build a timed session, or play a local video with a matching script. You can preview all three devices in simulation without a token.
+**PulseDeck 1.14.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** brings AI Ultra and VacuGlide 2 into one manual control panel.
 
-Videos stay on your computer. Live control requires an internet connection and sends commands and playback scripts through Autoblow’s cloud API. PulseDeck connects to one device at a time.
+Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
-[Getting started](#getting-started) · [Device compatibility](#device-compatibility) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source) · [Development preview](#development-preview)
+[Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source)
 
 ## Acknowledgment
 
@@ -16,7 +16,7 @@ PulseDeck is an independent project. It is neither affiliated with nor endorsed 
 
 ## Getting started
 
-The source on `main` is **1.5.0**. The [1.12 development preview](#development-preview) describes newer features under test. Check [package.json](package.json) for the version in your checkout.
+The version in [package.json](package.json) also appears in the app and in the Windows file properties of the packaged executable.
 
 - **From source** — Follow [Building from source](#building-from-source) on Windows x64.
 - **With a portable build** — Keep the entire application folder together and open `PulseDeck.exe`. The portable build is unsigned.
@@ -28,23 +28,51 @@ The source on `main` is **1.5.0**. The [1.12 development preview](#development-p
 3. In **Session Studio**, adjust the timing or reorder phases. For VacuPump, start here with a hold and release plan. The vacuum limit starts at zero and must cover the requested targets before playback.
 4. Use **Save to library** to keep the session. Choose **Play session** on **Dashboard** to preview it. The timeline shows the planned script, so you can check the timing before connecting hardware.
 
-Quick Prompt uses local rules and needs no AI account. Version 1.5 recognizes minutes, phase counts, a peak percentage, `smooth`, `mixed`, `intervals` and break preferences. It can skip unfamiliar words. Check the resulting settings before use. The [optional MCP planner](#optional-mcp-planner) is a separate way to create drafts.
+Quick Prompt uses local rules and needs no AI account. Open **What can I type?** for examples, then check the interpretation before saving. See the [Quick Prompt vocabulary](#quick-prompt-vocabulary) or use the [optional MCP planner](#optional-mcp-planner) to create drafts with an external assistant.
+
+## Screenshots
+
+These examples use simulation and a silent test video. Select an image to see it at full size.
+
+[![Dashboard with an AI Ultra session, playback controls and starter sessions](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png)
+
+| [Pair two devices in Settings](#paired-mode) | [Adjust both in Manual Drive](#paired-mode) |
+| --- | --- |
+| [![Settings showing both devices and their independent limits](docs/screenshots/pair-settings.png)](docs/screenshots/pair-settings.png) | [![Paired Manual Drive with two speed controls, Ultra travel and VacuGlide stroke buttons](docs/screenshots/paired-drive.png)](docs/screenshots/paired-drive.png) |
+| **[AI Ultra prompt and generated phases](#quick-prompt-vocabulary)** | **[VacuGlide 2 speed and valve timeline](#vacuglide-2-controls)** |
+| [![Generator interpreting a five-minute travel pattern](docs/screenshots/ultra-generator.png)](docs/screenshots/ultra-generator.png) | [![Session Studio with separate lanes for each valve direction](docs/screenshots/glide-studio.png)](docs/screenshots/glide-studio.png) |
+| **[VacuPump interval builder](#vacupump-controls)** | **[Media Center and script matching](#media-center)** |
+| [![VacuPump hold and release cycle settings](docs/screenshots/pump-intervals.png)](docs/screenshots/pump-intervals.png) | [![Media Center showing a silent test pattern with a matching script](docs/screenshots/media-center.png)](docs/screenshots/media-center.png) |
 
 ## Device compatibility
 
 | Model | Manual Drive | Sessions and media | Official guides |
 | --- | --- | --- | --- |
 | **Autoblow AI Ultra** | Motor speed and travel range | Position scripts and live seeking | [Wi-Fi setup](https://autoblowme.com/autoblow-ultra/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) |
-| **VacuGlide 2** | Motor speed in 1.5. The development preview adds [stroke and valve controls](#vacuglide-2-preview). | Speed scripts and live seeking. The device does not offer absolute positioning. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
+| **VacuGlide 2** | Motor speed, [stroke buttons and valve automation](#vacuglide-2-controls) | Speed scripts and live seeking. The device does not offer absolute positioning. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
 | **VacuPump** | Vacuum target, release and optional timer | Pressure projects require sync-capable firmware. Pause before seeking. | [Wi-Fi setup](https://autoblowme.com/vacupump/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacupump/) · [Emergency release](https://autoblowme.com/vacupump/emergency-release) |
 
-> **Hardware support is experimental.** Automated tests use simulated devices. Read [Connecting hardware](#connecting-hardware) before a live run. A network failure can prevent a software stop. Keep the physical power or release control within reach.
+> **Before you connect** — Automated tests use simulated devices. Read [Connecting hardware](#connecting-hardware) before a live run. A network failure can prevent a software stop. Keep the physical power or release control within reach.
 
 ## Dashboard
 
-Dashboard shows what is running or paused, elapsed time and playback controls. The three mode cards open **Session Studio**, **Manual Drive** and **Media Center**. You can browse without interrupting playback. Starting a different mode checks the new selection, asks for any required confirmation and waits for a confirmed stop before switching. Canceling leaves the current run alone.
+Open the device menu beside **Stop** to see which devices have saved tokens, which are connected and what is running. Choose **Manage connections** to open Settings. When a pair is selected, **Open Manual Drive** takes you to both controls. Stop stays available while idle and is highlighted during playback or when a device needs attention.
+
+Dashboard shows elapsed time, the active controls and a summary of both devices when paired. You can browse without interrupting playback. For single-device runs, switching playback modes checks the new selection and waits for any required confirmation and a verified stop. Canceling leaves the current run alone.
 
 Use **Session controls** to set standalone playback and Manual Drive limits. Media Center has separate motion settings. **Stop** and `Esc` act on the current run even when you are viewing another screen.
+
+## Paired Mode
+
+Control one **AI Ultra** and one **VacuGlide 2** together. VacuPump uses a separate pressure interface and runs on its own.
+
+1. In **Settings**, select AI Ultra or VacuGlide 2 and choose **Pair two devices**. The sidebar stays the same. Manual Drive adapts to your selection.
+2. To try it without hardware, choose **Try in simulation**. Manual Drive opens with both controls. Choose **Simulate both**, adjust either speed and try holding **Stroke −** or **Stroke +**. Release the button to close the valve. After stopping, choose **Settings → Back to one device** to leave the simulation.
+3. For live use, review the [hardware checks](docs/paired-devices.md) first. Put both devices online and confirm the limits in Settings. PulseDeck reuses saved tokens and can keep an idle connection to either model. Enter any missing tokens and choose **Connect pair**. Both motors stay idle.
+4. In **Manual Drive**, choose travel, speeds and an optional **Shared timer**. **Start both** requests motion after confirmation. The two commands travel separately, so actual starts can differ.
+5. **Stop both** or `Esc` requests both stops and valve closure. If a stop is unconfirmed, use the physical controls immediately. Once both stops are confirmed, choose **Settings → Disconnect pair** to return to single-device playback.
+
+**Timing preview** draws four planned cycles from a short prompt. Try **Wide travel**, then **Top and bottom** to see why a 300 ms valve request overlaps cues 100 ms apart. The diagram sends no commands. Paired Mode supports live manual control. Automated endpoint cues, dual Studio projects and two-device media playback are unavailable.
 
 ## Session Studio and Library
 
@@ -84,7 +112,7 @@ Use `F`, the expand button or a double-click on the video to enter or leave full
 Choose **Start simulation** or confirm a live start once. Adjustments apply automatically during the run. Rapid changes are combined so the latest setting takes priority. The run continues while you browse.
 
 - **AI Ultra** — Set motor speed and select Low, Middle, High or Full range within the allowed travel. The controls display your settings. The API does not report live motor position.
-- **VacuGlide 2** — Set motor speed. See the [development preview](#vacuglide-2-preview) for the additional stroke buttons and automation.
+- **VacuGlide 2** — Set motor speed, hold either stroke button or select a direction and level for [vacuum automation](#vacuglide-2-controls).
 - **VacuPump** — Choose a limit and a target, then select **Start hold**. The target can change during the hold. The limit stays locked until release. No script or timer is required.
 
 **Run timer** defaults to off. Enable it before starting to choose 1–300 seconds within the session limit. Changing controls does not reset the countdown. The computer requests a stop at expiry, so a loss of power or connectivity can prevent it.
@@ -97,7 +125,7 @@ To request a release, choose **Release & stop**, set the target to zero or press
 
 - **Monitor** — The device target, measured vacuum, planned hold and vacuum limit are separate values. Simulation shows a preview target without a sensor reading. Connected readings are requested once a second. Missing readings and readings at least three seconds old are marked unavailable.
 - **Limit and target** — The limit starts at zero for new profiles. Raising it does not start the pump. A hold above the limit blocks playback. When a legacy limit falls between dial steps, the highest selectable target rounds down.
-- **Timed sessions** — Enter hold targets in Session Studio and end with a release. The action is called **Break** in 1.5 and **Release** in the development preview. Timed sessions and paired pressure projects use the [VacuPump sync API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). Their response can differ from manual holds.
+- **Timed sessions** — Enter hold targets in Session Studio and end with **Release**. Timed sessions and pressure projects paired with videos use the [VacuPump sync API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). Their response can differ from manual holds.
 - **Units** — The [device range](https://autoblow.com/product/vacupump/) is 0–17 inHg. PulseDeck uses 0.5 inHg steps. The green (0–6), yellow (6.5–10) and red (10.5–17) bands mirror the dial. They do not establish safe pressure levels. The device API uses signed kPa. Older projects preserve their exact kPa values until edited. A stored vacuum magnitude of 5 kPa displays as 1.48 inHg using the [NIST conversion](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8).
 
 ## Connecting hardware
@@ -107,7 +135,7 @@ To request a release, choose **Release & stop**, set the target to zero or press
 3. Choose **Connect**. Check the model, firmware, status and limits. Connecting does not start playback. Review the confirmation before a live start.
 4. Test a short run without body contact. Check stopping and release on the hardware itself before relying on any controls.
 
-**Playback can continue after a network, computer or app failure.** If a software stop is unconfirmed, use the physical control immediately. Where supported, PulseDeck treats pause, mode and speed-down button events as stop requests. Those events depend on a working network. Never rely on a keyboard shortcut, an assistant or a software timer for emergency control.
+**Playback can continue after a network, computer or app failure.** If a software stop is unconfirmed, use the physical control immediately. In Paired Mode, a supported pause, mode or speed-down button event on either device requests both stops. Those events depend on a working network. Never rely on a keyboard shortcut, an assistant or a software timer for emergency control.
 
 | Shortcut | Action |
 | --- | --- |
@@ -118,7 +146,11 @@ To request a release, choose **Release & stop**, set the target to zero or press
 
 ### What does Confirm live playback mean?
 
-PulseDeck currently asks for confirmation each time you start or resume a live session or paired video. This dialog asks for permission to move the connected device. It can appear even when no new upload is needed.
+**Settings → Playback & privacy → Confirm every live start** defaults to off. The first connection notice explains Autoblow’s storage period. You can review that notice in Settings. The first live start after connecting still requires confirmation. You can pause, resume, seek and play another session within the approved limits without repeating it. Approvals stay in memory and end at disconnect, a lost connection, a device fault, or PC lock or sleep.
+
+PulseDeck asks before expanding the approved speed, travel, vacuum or time limits. Paired Mode, an untimed manual run and original or custom media playback have separate approvals. A different valve schedule or a new manual automation preset or direction needs review. Canceling an automation change leaves the motor running with automation off. Enable **Confirm every live start** to request confirmation on every start and resume. Emergency stops never require confirmation.
+
+**AI Ultra pause button** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. Stop and Escape clear the resume point. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
 
 Scripted playback uses Autoblow’s cloud service even when the PC and device share a Wi-Fi network. PulseDeck uploads the control script with looping disabled. When the device still has the same script paused and its identifier matches, PulseDeck can reuse that upload. **The nine-day storage period applies to the copy at Autoblow.** Local videos stay on the PC, and saved PulseDeck projects have no nine-day expiration. Manual Drive sends control commands without uploading a session script.
 
@@ -126,54 +158,11 @@ The Ultra reports script time. The preview estimates position from the script. O
 
 [What the API reports](docs/device-api.md) · [Example Ultra exchange](docs/examples/ultra-playback.json) · [Proposed local control design](docs/local-control.md)
 
-## Personal data
+## Generator and starter sessions
 
-- **On your PC** — PulseDeck keeps settings, sessions and optional history in `pulse.sqlite` under the Windows application data folder. The app does not upload local videos or run analytics.
-- **Private mode** — Clears and disables local playback history. Video sessions and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
-- **Device tokens** — Choose **Remember token** to keep an encrypted copy for the next connection. PulseDeck uses Electron’s `safeStorage` with Windows user encryption. **Forget token** removes the local copy. It does not revoke the token at Autoblow. Keep tokens out of prompts, project files, issues and screenshots.
-- **At Autoblow** — The service can log commands. Autoblow documents [nine-day script storage](https://developers.autoblow.com/guides/mcp/) and a [nine-day lifetime for VacuPump script tokens](https://developers.autoblow.com/reference/http-api-v1-vacupump/). See the [manufacturer’s privacy policy](https://autoblow.com/privacy/).
+Choose a starter in **Library** or build a new session in **Generator**. The selected model determines the available controls and Studio timeline.
 
-## Optional MCP planner
-
-Quick Prompt works on its own. To prepare drafts from an external assistant, use PulseDeck’s local Model Context Protocol (MCP) planner for AI Ultra or VacuGlide 2.
-
-1. Open **Generator → MCP drafts**. Copy the configuration shown for this installation into a compatible desktop MCP client. The planner requires Node.js 22.12 or newer. If you move PulseDeck, update the path in the client.
-2. Ask the client to use `draft_session` to generate a session or supply specific phases. It writes a `.pulse.json` file to `%APPDATA%\PulseDeck\Drafts`.
-3. Return to **MCP drafts**, select **Refresh** and open the draft in Studio for review. Delete unwanted drafts from the folder.
-
-The local planner has no device controls, credential access, playback tools or network calls. Your chosen client may process its conversation externally. PulseDeck does not automatically connect a client or use [Autoblow’s hosted MCP server](https://developers.autoblow.com/guides/mcp/).
-
-## Building from source
-
-PulseDeck uses Electron, React and TypeScript. Use Windows x64 and Node.js 24. Run these commands from the repository root.
-
-```powershell
-npm ci
-npm start
-```
-
-If Electron needs its runtime downloaded, run `node node_modules/electron/install.js` once.
-
-| Command | Purpose |
-| --- | --- |
-| `npm run typecheck` | Check the desktop and renderer code. |
-| `npm test` | Run the timing, device simulation and planner tests. |
-| `npm run smoke` | Exercise the desktop interface with a temporary profile and simulated hardware. |
-| `npm run package` | Test and assemble the portable app in `release/PulseDeck`. |
-| `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
-
-To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
-
-```powershell
-New-Item -ItemType Directory -Force test-output
-ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 3 -an -c:v libvpx-vp9 test-output/clip.webm
-```
-
-## Development preview
-
-**Version 1.12.0 is being tested separately.** This section covers features under development beyond the 1.5.0 source on `main`.
-
-| Device | New controls | Starter sessions in Library |
+| Device | Controls | Starter sessions in Library |
 | --- | --- | --- |
 | AI Ultra | Travel bands per phase, alternating regions, timed holds and a timeline showing planned travel | Travel sequence, Middle waves, Lower intervals, Full range flow |
 | VacuGlide 2 | Stroke buttons, optional valve automation, timed valve groups and separate timeline rows for each direction | Valve exchange, Minus intervals, Plus accents, Motor only |
@@ -183,7 +172,7 @@ Each device keeps its own Studio draft while the app is open. Save it to Library
 
 ### Quick Prompt vocabulary
 
-In **Generator**, select **What can I type?** to search phrases by meaning. **Use example** fills an empty prompt. **Add phrase** appends a pattern, pace, modifier or ending. **Replace text** replaces the whole prompt. **Generate** previews the interpretation, **Generate variation** keeps your instructions and **Clear prompt** returns to the manual controls. Resolve any flagged words or conflicting limits before opening the draft in Studio.
+In **Generator**, select **What can I type?** to search phrases by meaning. **Use example** fills an empty prompt. **Add phrase** appends a pattern, pace, modifier or ending. **Replace text** replaces the whole prompt. **Generate** previews the interpretation, **Generate variation** keeps your instructions and **Clear prompt** returns to the manual controls. Resolve any flagged words or conflicting limits before opening the draft in Studio. See the [phrase reference](docs/quick-prompt-words.md) for more examples.
 
 | Try this prompt | What to look for |
 | --- | --- |
@@ -196,7 +185,7 @@ A **finisher** or **finale** uses the last 10% by default. It targets the permit
 In Studio, **Follow phase** keeps the active row in view as you play or seek. Select a phase number to jump to its start in simulation or while paused. You can remove a generated slowdown or countdown from an individual phase. **Peak %** shows the requested peak as a percentage of full script speed. Edited targets stay fixed and playback is blocked if they exceed your limit.
 
 <details>
-<summary><strong>AI Ultra preview · Travel ranges and timed holds</strong></summary>
+<summary><strong>AI Ultra · Travel ranges and timed holds</strong></summary>
 
 | Try this wording | What it means |
 | --- | --- |
@@ -210,7 +199,7 @@ Explicit speed and travel limits stay with a saved project. Travel endpoints mus
 
 </details>
 
-### VacuGlide 2 preview
+### VacuGlide 2 controls
 
 The remote’s speed slider runs from zero to the configured limit. Zero ends a run. Hold **Stroke −** or **Stroke +** with a pointer, touch, Space or Enter. Releasing the button requests valve closure. These commands control individual valves. The device reports valve state without a pressure or absolute stroke measurement.
 
@@ -226,7 +215,7 @@ Expand **Vacuum automation** to select a direction and level. Automation is off 
 | Medium | 400 ms | 9 s |
 | High | 500 ms | 6 s |
 
-These presets use timing values from the [community VacuGlide remote](https://github.com/driftsyncone/vacuglide-panel/blob/main/src/control.cpp). Autoblow's public API documents individual valve commands. The exact timing and direction of the manufacturer's online presets are unverified. PulseDeck defaults to Stroke − and lets you select Stroke + independently. Actual valve timing depends on network and device response. A busy controller skips a pulse instead of queuing it. Automation applies only to Manual Drive.
+These presets use timing values from the [community VacuGlide remote](https://github.com/driftsyncone/vacuglide-panel/blob/main/src/control.cpp). Autoblow's public API documents individual valve commands. The exact timing and direction of the manufacturer's online presets are unverified. PulseDeck defaults to Stroke − and lets you select Stroke + independently. Actual valve timing depends on network and device response. A busy controller skips a pulse instead of queuing it. Automation applies only to single-device Manual Drive.
 
 </details>
 
@@ -267,9 +256,50 @@ To update an older speed-only phase session, select VacuGlide 2, open the sessio
 
 </details>
 
-### Preview checks
+## Personal data
 
-After building 1.12, use `node tests/smoke.cjs` with `--words` for prompt interpretation, `--guide` for guide navigation, `--timeline` for Studio timing, `--tokens` for saved credentials or `--sweep` for all seven screens across the three devices. These checks use temporary profiles and simulated hardware.
+- **On your PC** — PulseDeck keeps settings, sessions and optional history in `pulse.sqlite` under the Windows application data folder. The app does not upload local videos or run analytics.
+- **Private mode** — Clears and disables local playback history. Video sessions and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
+- **Device tokens** — Choose **Remember token** to keep an encrypted copy for the next connection. PulseDeck uses Electron’s `safeStorage` with Windows user encryption. **Forget token** removes the local copy. It does not revoke the token at Autoblow. Keep tokens out of prompts, project files, issues and screenshots.
+- **At Autoblow** — The service can log commands. Autoblow documents [nine-day script storage](https://developers.autoblow.com/guides/mcp/) and a [nine-day lifetime for VacuPump script tokens](https://developers.autoblow.com/reference/http-api-v1-vacupump/). See the [manufacturer’s privacy policy](https://autoblow.com/privacy/).
+
+## Optional MCP planner
+
+Quick Prompt works on its own. To prepare drafts from an external assistant, use PulseDeck’s local Model Context Protocol (MCP) planner for AI Ultra or VacuGlide 2.
+
+1. Open **Generator → MCP drafts**. Copy the configuration shown for this installation into a compatible desktop MCP client. The planner requires Node.js 22.12 or newer. If you move PulseDeck, update the path in the client.
+2. Ask the client to use `draft_session` to generate a session or supply specific phases. It writes a `.pulse.json` file to `%APPDATA%\PulseDeck\Drafts`.
+3. Return to **MCP drafts**, select **Refresh** and open the draft in Studio for review. Delete unwanted drafts from the folder.
+
+The local planner has no device controls, credential access, playback tools or network calls. Your chosen client may process its conversation externally. PulseDeck does not automatically connect a client or use [Autoblow’s hosted MCP server](https://developers.autoblow.com/guides/mcp/).
+
+## Building from source
+
+PulseDeck uses Electron, React and TypeScript. Use Windows x64 and Node.js 24. Run these commands from the repository root.
+
+```powershell
+npm ci
+npm start
+```
+
+If Electron needs its runtime downloaded, run `node node_modules/electron/install.js` once.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run typecheck` | Check the desktop and renderer code. |
+| `npm test` | Run the timing, device simulation and planner tests. |
+| `npm run smoke` | Exercise the desktop interface with a temporary profile and simulated hardware. |
+| `npm run package` | Typecheck, test and assemble the portable app in `release/PulseDeck`. |
+| `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
+
+Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
+
+To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
+
+```powershell
+New-Item -ItemType Directory -Force test-output
+ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 3 -an -c:v libvpx-vp9 test-output/clip.webm
+```
 
 ## Product artwork
 

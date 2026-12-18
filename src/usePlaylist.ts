@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react'
-import { check } from './engine.ts'
+import { check, type Model } from './engine.ts'
+import { compatible, profiles } from './profiles.ts'
 import { candidates, matches, stem, fitToVideo, readPlan, type Clip, type Link } from './sync.ts'
 
 type ScriptFile = { name: string; text: string }
-export function usePlaylist(pump: boolean, notify: (text: string) => void) {
+export function usePlaylist(model: Model, notify: (text: string) => void) {
   const [clips, change] = useState<Clip[]>([])
   const [index, choose] = useState(0)
   const [loading, load] = useState(false)
-  const [offset, adjust] = useState(0)
+  const [offsets, setOffsets] = useState({ ultra: 0, glide: 0, pump: 0 })
+  const offset = offsets[model]
+  const adjust = (value: number) => setOffsets((old) => ({ ...old, [model]: value }))
   const media = useRef<HTMLVideoElement>(null)
   const scripts = useRef(new Map<string, Link>())
   const positions = useRef(new Map<string, number>())
@@ -64,7 +67,7 @@ export function usePlaylist(pump: boolean, notify: (text: string) => void) {
   }
   function linkFile(f: ScriptFile, kind: Link['kind']): Link {
     const plan = readPlan(f.name, f.text)
-    check(!!plan.pump === pump, 'Choose a script for the selected device type.')
+    check(compatible(plan, model), profiles[model].formats + '. Check the selected device.')
     return { original: plan, plan, kind, name: f.name }
   }
   async function read(f: File) {
@@ -113,7 +116,7 @@ export function usePlaylist(pump: boolean, notify: (text: string) => void) {
           if (!source && saved.length > 1)
             throw Error('Multiple matching scripts. Choose one manually.')
           if (source) clip.link = linkFile(source, 'Matched')
-          else if (fallback && !!fallback.plan.pump === pump)
+          else if (fallback && compatible(fallback.plan, model))
             clip.link = { ...fallback, kind: 'Matched' }
         } catch (e) {
           clip.problem = (e as Error).message

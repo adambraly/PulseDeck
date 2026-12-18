@@ -17,6 +17,7 @@ import {
   X,
   Check,
 } from 'lucide-react'
+import { pulseCount, strokeName } from './glide.ts'
 import { clock, duration, locate, type Plan, type Shape } from './engine.ts'
 import { Ribbon, accents } from './visuals.tsx'
 export function Range({
@@ -205,11 +206,24 @@ export function PlayButton({
     </button>
   )
 }
-export function StopButton({ on }: { on: () => void }) {
+export function StopButton({
+  on,
+  quiet = false,
+  both = false,
+}: {
+  on: () => void
+  quiet?: boolean
+  both?: boolean
+}) {
   return (
-    <button className="stop" onClick={on}>
+    <button
+      className={'stop' + (quiet ? ' quiet' : '')}
+      onClick={on}
+      title={both ? 'Stop both devices' : 'Stop playback and reset position'}
+    >
       <Square fill="currentColor" size={13} />
-      Stop<kbd>Esc</kbd>
+      {both ? 'Stop both' : 'Stop'}
+      <kbd>Esc</kbd>
     </button>
   )
 }
@@ -219,6 +233,8 @@ const icons: Record<Shape, typeof Waves> = {
   Steady: Minus,
   Wave: Waves,
   Pulse: Activity,
+  Heartbeat: Activity,
+  Drift: Waves,
   Break: Coffee,
   Hold: AudioLines,
 }
@@ -228,7 +244,9 @@ export function Phases({
   seek,
   playing,
   locked = false,
+  preview = false,
 }: {
+  preview?: boolean
   plan: Plan
   at: number
   seek: (v: number) => void
@@ -255,6 +273,16 @@ export function Phases({
               <Icon size={17} />
             </span>
             <span>{s.name}</span>
+            {preview && s.valve && (
+              <small className={'preview-valve ' + s.valve.side}>
+                {strokeName(s.valve.side)} × {pulseCount(s.secs, s.valve)}
+              </small>
+            )}
+            {preview && s.travel && (
+              <small>
+                {s.travel.low}–{s.travel.high}%
+              </small>
+            )}
             {active === i && playing && <AudioLines size={15} color={color} />}
             <span className="spacer" />
             <small>{clock(s.secs * 1000)}</small>
@@ -270,7 +298,9 @@ export function Cover({
   pick,
   fav,
   toggle,
+  detail,
 }: {
+  detail?: string
   plan: Plan
   pick: () => void
   fav: boolean
@@ -282,6 +312,7 @@ export function Cover({
         <Ribbon small theme={plan.theme} />
         <strong>{plan.title}</strong>
         <Stats plan={plan} />
+        {detail && <small className="cover-detail">{detail}</small>}
       </button>
       <button
         className={'heart ' + (fav ? 'liked' : '')}

@@ -1,6 +1,6 @@
 # Local device control
 
-**Proposal · 17 December 2026 · Baseline [PulseDeck 1.5.0](../README.md)**
+**Proposal · 17 December 2026** · [Current cloud controls](../README.md#connecting-hardware)
 
 The goal is to let someone open PulseDeck, pair a supported device on home Wi-Fi and use Manual Drive or a synchronized video with the internet disconnected. Today, the desktop interface and video are local. Live control still goes through Autoblow's servers.
 
@@ -21,7 +21,7 @@ The goal is to let someone open PulseDeck, pair a supported device on home Wi-Fi
 | Model | Working baseline in PulseDeck | Local control evidence |
 | --- | --- | --- |
 | AI Ultra | Manual speed and travel, whole-script upload, play, pause and seek through the [cloud API](https://developers.autoblow.com/reference/http-api-v1-autoblow/). | No supported LAN interface or binary specification was found for the current Ultra in the reviewed developer materials. The manufacturer says a [timed streaming buffer](https://forum.autoblow.com/t/ultra-api-feature-request-appendable-timed-motion-buffer-for-live-video/527) would require firmware work. |
-| VacuGlide 2 | Speed commands and synchronized playback through the [cloud API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/). | In the [December 2026 discussion](https://forum.autoblow.com/t/local-api-for-vacuglide/797), Autoblow described a local mode with automatic discovery via mDNS and an on-device WebSocket service. The company named Q2 2027 as a target for this model. Availability, final features and compatibility still need verification. |
+| VacuGlide 2 | Speed commands, stroke valve controls and synchronized playback through the [cloud API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/). | In the [December 2026 discussion](https://forum.autoblow.com/t/local-api-for-vacuglide/797), Autoblow described a local mode with automatic discovery via mDNS and an on-device WebSocket service. The company named Q2 2027 as a target for this model. Availability, final features and compatibility still need verification. |
 | VacuPump | Manual pressure targets, measured pressure and timed exercises through the [cloud API](https://developers.autoblow.com/reference/http-api-v1-vacupump/). | The reviewed materials do not establish local support. Pressure control and release need independent verification even if the other devices gain a local interface. |
 
 The VacuGlide announcement is model-specific. We have no confirmed release date for local control on existing AI Ultra or VacuPump hardware.

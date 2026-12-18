@@ -1,3 +1,4 @@
+import { compatible } from './profiles.ts'
 import {
   check,
   clock,
@@ -101,6 +102,9 @@ export function readPlan(name: string, raw: string): Plan {
     title: obj.title,
     theme: Number.isInteger(obj.theme) && obj.theme >= 0 && obj.theme < 6 ? obj.theme : 0,
     pump: !!obj.pump,
+    forModel: obj.forModel,
+    ...(obj.glideRules !== undefined ? { glideRules: obj.glideRules } : {}),
+    ...(obj.ultraRules !== undefined ? { ultraRules: obj.ultraRules } : {}),
     phases: obj.phases,
     points: obj.points,
     declaredMs: obj.declaredMs,
@@ -186,7 +190,10 @@ export function compilePlayback(
   }
   validate(plan)
   checkLimits(limits)
-  check(model !== 'pump', 'Choose a pressure routine for this device.')
+  check(
+    compatible(plan, model),
+    'Choose a project for this device. Valve timing requires VacuGlide 2 and travel requires AI Ultra.',
+  )
   const end = checkLength(duration(plan), videoMs)
   // The vendor converts uploaded motion files to device-specific commands.
   // For original playback only extend a quiet tail or trim excess past the video.

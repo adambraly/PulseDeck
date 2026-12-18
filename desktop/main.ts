@@ -13,7 +13,22 @@ import { readdir, readFile, lstat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { companion } from './companions.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
+import { pulseLabel, type Stroke, type Automation } from '../src/glide.ts'
+import { hasValves } from '../src/profiles.ts'
+import { strokeName, ruleLabel } from '../src/glide.ts'
 import { Controller } from './controller.ts'
+import { PairController } from './pair.ts'
+import {
+  offline,
+  pairCommands,
+  pairLimits,
+  pairModels,
+  type PairValues,
+  type PairTokens,
+  type PairModel,
+} from '../src/paired.ts'
+import { boundsFor, LiveConfirmations, limitText } from './confirmations.ts'
+import type { PulseSetting } from '../src/glide.ts'
 import { peakVacuum, vacuumLabel, inches, zone, pumpSyncIssue } from '../src/pressure.ts'
 import {
   models,
@@ -31,6 +46,9 @@ import {
   type Saved,
 } from '../src/engine.ts'
 let win: BrowserWindow, db: DatabaseSync, controller: Controller | undefined
+let pair: PairController | undefined
+let pairApproval: PairValues | undefined
+const confirmations = new LiveConfirmations()
 let linking = false,
   closing = false,
   approvedClose = false,
@@ -42,6 +60,11 @@ const key = 'CommandOrControl+Shift+Space'
 let sequence = 0
 const snapshot = (device: Device): Device => ({ ...device, sequence: ++sequence })
 const notice = (type: string, device: Device, message?: string) => {
+  if (type === 'warning' || device.mode === 'UNREACHABLE' || device.mode.startsWith('ERROR'))
+    confirmations.reset()
+  if (type === 'stopped' || type === 'handoff') confirmations.endRun()
+  if (type === 'button-pausing') ++epoch
+  if (type === 'button-resume' && (closing || confirming || Date.now() - lastBeat > 5000)) return
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
     win.webContents.send('notice', type, snapshot(device), message)
 }
@@ -55,9 +78,10 @@ function handle(channel: string, fn: (...args: any[]) => unknown) {
     return fn(...args)
   })
 }
-function halt(msg: string) {
+function halt(msg: string, pause = false) {
   epoch++
-  return controller?.stop(msg) ?? Promise.resolve()
+  if (pair) return pair.stop(msg)
+  return controller?.stop(msg, false, pause) ?? Promise.resolve()
 }
 // Do not interrupt an active run when the user browses, validation fails or
 // a confirmation is declined. A new run waits for a verified idle device.
@@ -76,7 +100,18 @@ async function takeOver(c: Controller, ticket: number) {
 function stopNow() {
   void halt('Stopped with shortcut.').catch(() => {})
 }
+function createController(model: Model, token: string) {
+  const c = new Controller(model, token, (...args) => {
+    if (pair?.owns(c)) pair.changed()
+    else if (controller === c) notice(...args)
+  })
+  return c
+}
 function disconnect() {
+  pair?.close()
+  pair = undefined
+  pairApproval = undefined
+  confirmations.reset()
   controller?.close()
   controller = undefined
   globalShortcut.unregister(key)
@@ -110,6 +145,7 @@ async function init() {
   db.exec(
     'PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL);',
   )
+  confirmations.everyStart = JSON.parse(get('app') || 'null')?.confirmEveryStart === true
   session.defaultSession.setPermissionRequestHandler((_, __, cb) => cb(false))
   win = new BrowserWindow({
     width: 1380,
@@ -133,12 +169,27 @@ async function init() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('before-input-event', (_, input) => {
-    if (input.key === 'Escape' && input.type === 'keyDown' && controller) stopNow()
+    if (input.key === 'Escape' && input.type === 'keyDown' && (controller || pair)) stopNow()
   })
   win.webContents.on('render-process-gone', () => void shutdown())
   win.on('unresponsive', stopNow)
-  powerMonitor.on('suspend', stopNow)
-  powerMonitor.on('lock-screen', stopNow)
+  win.on('blur', () => {
+    controller?.releaseStroke()
+    pair?.glide.releaseStroke()
+  })
+  ipcMain.on('stroke-held', (e) => {
+    if (e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame) {
+      controller?.strokeHeld()
+      pair?.glide.strokeHeld()
+    }
+  })
+  const lock = () => {
+    pairApproval = undefined
+    confirmations.reset()
+    stopNow()
+  }
+  powerMonitor.on('suspend', lock)
+  powerMonitor.on('lock-screen', lock)
   win.on('close', (event) => {
     if (!approvedClose) {
       event.preventDefault()
@@ -150,7 +201,7 @@ async function init() {
     if (e.sender === win.webContents) lastBeat = Date.now()
   })
   setInterval(() => {
-    if (controller?.active && Date.now() - lastBeat > 5000)
+    if ((controller?.active || pair?.active) && Date.now() - lastBeat > 5000)
       void halt('App heartbeat lost.').catch(() => {})
   }, 1200).unref()
   handle('drafts', async () => {
@@ -203,35 +254,241 @@ async function init() {
       history: data.privateMode ? [] : data.history.slice(0, 100),
       limits: data.limits,
       mediaOptions: data.mediaOptions,
+      glideMedia: data.glideMedia,
+      glideLimits: data.glideLimits,
+      pumpLimits: data.pumpLimits,
+      uploadNoticeShown: data.uploadNoticeShown === true,
+      confirmEveryStart: data.confirmEveryStart === true,
       privateMode: data.privateMode,
       reduce: data.reduce,
     }
     const s = JSON.stringify(copy)
     check(s.length < 50000000, 'Library full. Export and remove some sessions.')
     put('app', s)
+    if (confirmations.everyStart !== copy.confirmEveryStart) pairApproval = undefined
+    confirmations.everyStart = copy.confirmEveryStart === true
   })
   handle('forget', (model: Model) => {
     check(Object.hasOwn(models, model), 'Invalid model.')
     db.prepare('DELETE FROM store WHERE key=?').run('key-' + model)
   })
+  handle('pair-link', async (tokens: PairTokens, remember = false) => {
+    check(
+      !pair &&
+        !linking &&
+        !confirming &&
+        !closing &&
+        !controller?.active &&
+        !controller?.loading &&
+        !controller?.uncertain &&
+        controller?.model !== 'pump',
+      'Stop playback or disconnect VacuPump before pairing.',
+    )
+    linking = true
+    const initial = controller
+    const ticket = ++epoch
+    const created: Controller[] = []
+    try {
+      const members = {} as Record<PairModel, Controller>
+      for (const model of pairModels) {
+        if (initial?.model === model) {
+          members[model] = initial
+          continue
+        }
+        let token = tokens[model]
+        if (!token && get('key-' + model))
+          token = safeStorage.decryptString(Buffer.from(get('key-' + model), 'base64'))
+        check(
+          typeof token === 'string' && !!token.trim(),
+          'Enter a token for ' + models[model] + '.',
+        )
+        const member = createController(model, token)
+        members[model] = member
+        created.push(member)
+      }
+      await Promise.all(
+        pairModels.map(async (m) => {
+          try {
+            if (members[m] !== initial) await members[m].connect()
+            await members[m].pairPreflight()
+          } catch (e) {
+            throw Error(models[m] + ' · ' + (e as Error).message)
+          }
+        }),
+      )
+      check(ticket === epoch && controller === initial && !closing, 'Pair connection cancelled.')
+      // Save only newly entered credentials after both identities and states pass.
+      if (remember === true) {
+        const save = pairModels.filter(
+          (m) => initial?.model !== m && tokens[m]?.trim() && !get('key-' + m),
+        )
+        if (save.length) {
+          check(safeStorage.isEncryptionAvailable(), 'Encrypted token storage unavailable.')
+          db.exec('BEGIN')
+          try {
+            for (const m of save)
+              put('key-' + m, safeStorage.encryptString(tokens[m].trim()).toString('base64'))
+            db.exec('COMMIT')
+          } catch (error) {
+            db.exec('ROLLBACK')
+            throw error
+          }
+        }
+      }
+      const joined = new PairController(
+        members.ultra,
+        members.glide,
+        (state) => {
+          if (pair !== joined) return
+          if (
+            state.phase === 'fault' ||
+            offline(state.ultra) ||
+            offline(state.glide) ||
+            !state.ultra.events ||
+            !state.glide.events
+          )
+            pairApproval = undefined
+          if (!win.isDestroyed() && !win.webContents.isDestroyed())
+            win.webContents.send('pair-notice', state)
+        },
+        () => {
+          ++epoch
+        },
+      )
+      const hotkey = initial?.device.hotkey ?? globalShortcut.register(key, stopNow)
+      for (const m of pairModels) members[m].device.hotkey = hotkey
+      controller = undefined
+      confirmations.reset()
+      pairApproval = undefined
+      pair = joined
+      for (const member of created) member.watch()
+      return joined.snapshot()
+    } catch (e) {
+      for (const member of created) member.close()
+      throw e
+    } finally {
+      linking = false
+    }
+  })
+  handle('pair-unlink', async () => {
+    const current = pair
+    if (!current || linking || confirming || closing) throw Error('Pair is busy.')
+    linking = true
+    try {
+      await halt('Disconnected both devices.')
+      check(current === pair && current.idle, 'Verify both stops before disconnecting.')
+      disconnect()
+    } finally {
+      linking = false
+    }
+  })
+  handle('pair-start', async (values: PairValues) => {
+    const current = pair
+    if (!current?.idle || linking || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Pair unavailable.')
+    const data = JSON.parse(get('app') || 'null') as Saved | null
+    if (!data) throw Error('Check saved device limits.')
+    const limits = pairLimits(data)
+    pairCommands(values, limits)
+    const approved = pairApproval
+    const needs =
+      confirmations.everyStart ||
+      !approved ||
+      limits.ultra.speed > approved.ultra ||
+      limits.glide.speed > approved.glide ||
+      limits.ultra.low < approved.low ||
+      limits.ultra.high > approved.high ||
+      (approved.seconds !== 0 && (values.seconds === 0 || values.seconds > approved.seconds))
+    const ticket = ++epoch
+    confirming = true
+    try {
+      if (needs) {
+        const r = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Confirm Paired Mode',
+          message: 'Start both devices?',
+          detail:
+            'AI Ultra · ' +
+            values.ultra +
+            '% speed · ' +
+            values.low +
+            '–' +
+            values.high +
+            '% travel\nVacuGlide 2 · ' +
+            values.glide +
+            '% speed · Manual valve buttons\n' +
+            (values.seconds
+              ? 'Shared timer · ' + values.seconds + ' seconds'
+              : 'Timer off · Runs until stopped') +
+            '\n\nLive limits · Ultra ' +
+            limits.ultra.speed +
+            '%, travel ' +
+            limits.ultra.low +
+            '–' +
+            limits.ultra.high +
+            '% · Glide ' +
+            limits.glide.speed +
+            '%.' +
+            '\n\nSeparate network commands can start or stop at different times. A failure can leave a motor running or a valve open. Test without body contact and keep both power controls in reach. Only the Ultra screw-on vacuum cap has clearance inside the machine.',
+          buttons: ['Cancel', 'Start both'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        check(r.response === 1, 'Paired start cancelled.')
+      }
+      check(
+        current === pair && ticket === epoch && !closing && Date.now() - lastBeat < 5000,
+        'Paired start cancelled.',
+      )
+      await current.start(values, limits)
+      if (
+        current === pair &&
+        ticket === epoch &&
+        current.active &&
+        needs &&
+        !confirmations.everyStart
+      ) {
+        pairApproval = {
+          ultra: limits.ultra.speed,
+          glide: limits.glide.speed,
+          low: limits.ultra.low,
+          high: limits.ultra.high,
+          seconds: values.seconds,
+        }
+      }
+      return current.snapshot()
+    } finally {
+      confirming = false
+    }
+  })
+  handle('pair-edit', async (values: PairValues) => {
+    if (!pair || linking || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Pair unavailable.')
+    await pair.edit(values)
+  })
+  handle('pair-stroke', async (side: Stroke | null) => {
+    if (side === null) return pair?.stroke(null)
+    if (!pair || linking || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Pair unavailable.')
+    return pair.stroke(side)
+  })
   handle('link', async (model: Model, token: string, remember: boolean) => {
     check(
-      Object.hasOwn(models, model) && !controller && !linking,
+      Object.hasOwn(models, model) && !controller && !pair && !linking && !closing,
       'Disconnect your device before linking.',
     )
     linking = true
     try {
       if (!token && get('key-' + model))
         token = safeStorage.decryptString(Buffer.from(get('key-' + model), 'base64'))
-      const c = new Controller(model, token, (...args) => {
-        if (controller === c) notice(...args)
-      })
+      const c = createController(model, token)
       const device = await c.connect()
       if (remember) {
         check(safeStorage.isEncryptionAvailable(), 'Encrypted token storage unavailable.')
         put('key-' + model, safeStorage.encryptString(token).toString('base64'))
       }
       device.hotkey = globalShortcut.register(key, stopNow)
+      confirmations.reset()
       controller = c
       c.watch()
       return snapshot(device)
@@ -240,6 +497,7 @@ async function init() {
     }
   })
   handle('unlink', async () => {
+    check(!linking && !pair, 'Use Disconnect pair in Paired Mode.')
     await halt('Disconnected.')
     disconnect()
   })
@@ -248,13 +506,57 @@ async function init() {
     win.setFullScreen(enabled)
     return win.isFullScreen()
   })
-  handle('stop', async () => {
-    await halt('Stopped.')
+  handle('stop', async (pause = false) => {
+    await halt(pause === true ? 'Paused.' : 'Stopped.', pause === true)
     return controller ? snapshot(controller.device) : undefined
+  })
+  handle('automation', async (setting: PulseSetting) => {
+    const c = controller
+    if (!c || !c.gliding || closing || confirming || Date.now() - lastBeat > 5000)
+      throw Error('Start VacuGlide Manual Drive first.')
+    const ticket = epoch
+    if (confirmations.needsPreset(setting)) {
+      confirming = true
+      try {
+        const r = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Confirm vacuum automation',
+          message: 'Enable automatic valve pulses?',
+          detail:
+            pulseLabel(setting) +
+            '. The motor keeps running. Pressure is not measured. A connection failure can leave a valve open. Keep the physical power control accessible.',
+          buttons: ['Cancel', 'Enable automation'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (r.response !== 1) return false
+      } finally {
+        confirming = false
+      }
+    }
+    if (
+      ticket !== epoch ||
+      controller !== c ||
+      !c.gliding ||
+      closing ||
+      Date.now() - lastBeat > 5000
+    )
+      return false
+    confirmations.selectPreset(setting)
+    return true
+  })
+  handle('stroke', async (side: Stroke | null, level?: Automation) => {
+    const c = controller
+    if (side === null) return c?.stroke(null)
+    if (!c || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Device unavailable.')
+    if (level && level !== 'off')
+      check(confirmations.permitsPulse({ side, level }), 'Confirm this automation setting first.')
+    return c.stroke(side, level)
   })
   handle('drive', async (drive: Drive, limits?: Limits) => {
     const c = controller
-    if (!c || confirming || closing || Date.now() - lastBeat > 5000)
+    if (!c || linking || confirming || closing || Date.now() - lastBeat > 5000)
       throw Error('Device unavailable.')
     if (!limits) return snapshot(await c.drive(drive))
     validateDrive(drive, limits, c.model)
@@ -262,37 +564,52 @@ async function init() {
     confirming = true
     try {
       const pump = 'targetInHg' in drive
+      const scope = boundsFor(c.model, limits, { drive })
+      const automation = !pump && drive.automation ? pulseLabel(drive.automation) : 'Off'
       const setting = pump
         ? drive.targetInHg.toFixed(1) + ' inHg (' + zone(drive.targetInHg) + ' dial zone)'
         : drive.speed +
           '%' +
           (c.model === 'ultra' ? ' · ' + drive.low + '–' + drive.high + '% travel' : '')
-      const r = await dialog.showMessageBox(win, {
-        type: 'warning',
-        title: 'Confirm Manual Drive',
-        message: 'Start ' + models[c.model] + ' at ' + setting + '?',
-        detail:
-          (c.active ? 'This will stop current playback.\n\n' : '') +
-          (drive.seconds
-            ? 'The computer will request a stop after ' + drive.seconds + ' seconds. '
-            : pump
-              ? 'Timer off. Vacuum is held until released. '
-              : 'Timer off. The motor will run until stopped. ') +
-          (pump
-            ? 'Your vacuum limit is ' +
-              vacuumLabel(limits.vacuum) +
-              '. Target changes apply during this hold. Stop requests release, which may fail if the connection drops. Keep the emergency release button and hose lever within reach. Test without body contact first.'
-            : 'Slider changes apply automatically during this run. A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.'),
-        buttons: ['Cancel', 'Start device'],
-        defaultId: 0,
-        cancelId: 0,
-      })
+      if (confirmations.needs(scope)) {
+        const r = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Confirm Manual Drive',
+          message: 'Start ' + models[c.model] + ' at ' + setting + '?',
+          detail:
+            limitText(scope) +
+            '\n' +
+            (confirmations.everyStart
+              ? ''
+              : 'PulseDeck remembers this approval until you disconnect.\n') +
+            (c.active ? 'This will stop current playback.\n\n' : '') +
+            (drive.seconds
+              ? 'The computer will request a stop after ' + drive.seconds + ' seconds. '
+              : pump
+                ? 'Timer off. Vacuum is held until released. '
+                : 'Timer off. The motor will run until stopped. ') +
+            (pump
+              ? 'Target changes apply during this hold. Stop requests release, which may fail if the connection drops. Keep the emergency release button and hose lever within reach. Test without body contact first.'
+              : c.model === 'glide'
+                ? 'Vacuum automation · ' +
+                  automation +
+                  '. Speed changes and stroke controls apply live. Pressure is not measured. A connection failure can leave the motor running or a valve open. Keep the physical power control accessible and test without body contact first.'
+                : 'Slider changes apply automatically during this run. A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.'),
+          buttons: ['Cancel', 'Start device'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+
+        check(r.response === 1, 'Start cancelled.')
+      }
       check(
-        r.response === 1 && ticket === epoch && controller === c && Date.now() - lastBeat < 5000,
+        ticket === epoch && controller === c && Date.now() - lastBeat < 5000,
         'Start cancelled.',
       )
       await takeOver(c, ticket)
-      return snapshot(await c.drive(drive, limits))
+      const started = await c.drive(drive, limits)
+      if (ticket === epoch && controller === c && c.active) confirmations.started(scope)
+      return snapshot(started)
     } finally {
       confirming = false
     }
@@ -306,55 +623,87 @@ async function init() {
   })
   handle(
     'start',
-    async (plan: Plan, limits: Limits, at: number, videoMs?: number, original = false) => {
+    async (
+      plan: Plan,
+      limits: Limits,
+      at: number,
+      videoMs?: number,
+      original = false,
+      buttonResume = false,
+    ) => {
       const end = videoMs === undefined ? duration(plan) : checkLength(duration(plan), videoMs)
       check(at >= 0 && at < end, 'Seek inside the paired timeline.')
       const c = controller
-      check(c && !confirming && !closing, 'Device unavailable.')
+      check(c && !linking && !confirming && !closing, 'Device unavailable.')
       if (!c) return
+      if (buttonResume) check(c.canResumeFromButton, 'This playback is no longer paused.')
       check(c.model !== 'pump' || c.device.pumpSync, pumpSyncIssue)
       compilePlayback(plan, limits, c.model, videoMs, original)
       const ticket = ++epoch
       confirming = true
       try {
         const pump = c.model === 'pump'
+        const valvePhases = plan.phases.flatMap((s) => (s.valve ? [s.valve] : []))
+        const valveNotice = hasValves(plan)
+          ? '\n\nPulseDeck will also operate ' +
+            [...new Set(valvePhases.map((v) => strokeName(v.side)))].join(' and ') +
+            ' in ' +
+            valvePhases.length +
+            ' phase(s). Longest opening requested is ' +
+            Math.max(...valvePhases.map((v) => v.openMs)) +
+            ' ms. These commands need the PC and network. A failure can leave a valve open.' +
+            (plan.glideRules
+              ? '\n' + ruleLabel(plan.glideRules) + '. Pressure is not measured.'
+              : '')
+          : ''
         const details = pump
           ? 'Highest hold target ' +
             vacuumLabel(peakVacuum(plan)) +
             ' (' +
             zone(inches(peakVacuum(plan))) +
             ' dial zone)' +
-            ' · Vacuum limit ' +
-            vacuumLabel(limits.vacuum) +
             '. Keep both physical release methods accessible.'
           : original && videoMs !== undefined && plan.points
-            ? 'Original motion. Dashboard limits do not apply. The script may use the full device speed and travel. Keep the physical power control accessible.'
-            : 'Speed ceiling ' +
-              limits.speed +
-              '% of script rate. Keep the physical power control accessible.'
-        const r = await dialog.showMessageBox(win, {
-          type: 'warning',
-          title: 'Confirm live playback',
-          message: 'Start your ' + models[c.model] + ' for ' + clock(end - at) + '?',
-          detail:
-            (c.active ? 'Starting this will end current playback.\n\n' : '') +
-            (videoMs === undefined
-              ? ''
-              : 'Video sync · ' +
-                clock(videoMs) +
-                ' video / ' +
-                clock(duration(plan)) +
-                ' script. Seeking can change remaining time.\n\n') +
-            details +
-            '\n\nThis sends the motion plan to Autoblow. Scripts are retained for 9 days. The device may continue on network loss. Verify the physical stop without body contact first.\n\nOnly continue with sole control of the device.',
-          buttons: ['Cancel', 'Start device'],
-          defaultId: 0,
-          cancelId: 0,
-        })
-        check(r.response === 1 && ticket === epoch && controller === c, 'Start cancelled.')
+            ? 'Original motion. Dashboard limits do not apply. The script may use the full device speed' +
+              (c.model === 'glide' ? '' : ' and travel') +
+              '. Keep the physical power control accessible.'
+            : 'Keep the physical power control accessible.'
+        const scope = boundsFor(c.model, limits, { plan, videoMs, original })
+        if (confirmations.needs(scope)) {
+          const r = await dialog.showMessageBox(win, {
+            type: 'warning',
+            title: 'Confirm live playback',
+            message: 'Start your ' + models[c.model] + ' for ' + clock(end - at) + '?',
+            detail:
+              (c.active ? 'Starting this will end current playback.\n\n' : '') +
+              (videoMs === undefined
+                ? ''
+                : 'Video sync · ' +
+                  clock(videoMs) +
+                  ' video / ' +
+                  clock(duration(plan)) +
+                  ' script. Seeking can change remaining time.\n\n') +
+              limitText(scope) +
+              '\n' +
+              details +
+              valveNotice +
+              '\n\nThe device may continue on network loss. Verify the physical stop without body contact first. Only continue with sole control of the device.' +
+              (confirmations.everyStart
+                ? ''
+                : '\n\nPulseDeck remembers this approval until you disconnect.'),
+            buttons: ['Cancel', 'Start device'],
+            defaultId: 0,
+            cancelId: 0,
+          })
+
+          check(r.response === 1, 'Start cancelled.')
+        }
+        check(ticket === epoch && controller === c, 'Start cancelled.')
         check(Date.now() - lastBeat < 5000, 'App not responding. Try again.')
         await takeOver(c, ticket)
-        return snapshot(await c.start(plan, limits, at, videoMs, original))
+        const started = await c.start(plan, limits, at, videoMs, original, buttonResume)
+        if (ticket === epoch && controller === c && c.active) confirmations.started(scope)
+        return snapshot(started)
       } finally {
         confirming = false
       }

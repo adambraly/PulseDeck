@@ -1,9 +1,36 @@
+import { compatible, hasTravel, hasValves, peakSpeed } from './profiles.ts'
+import {
+  strokeBudget,
+  strokeName,
+  pulseCount,
+  type GlideRules,
+  type PulseSetting,
+  type ValveTiming,
+} from './glide.ts'
 import { fromInches, validVacuum, MAX_INHG, vacuumLabel } from './pressure.ts'
 export const models = { ultra: 'Autoblow AI Ultra', glide: 'VacuGlide 2', pump: 'VacuPump' }
 export type Model = keyof typeof models
-export type Shape = 'Steady' | 'Rise' | 'Wave' | 'Fall' | 'Pulse' | 'Break' | 'Hold'
-export type Phase = { name: string; secs: number; level: number; shape: Shape }
+export type Shape =
+  'Steady' | 'Rise' | 'Wave' | 'Fall' | 'Pulse' | 'Heartbeat' | 'Drift' | 'Break' | 'Hold'
+export type Phase = {
+  name: string
+  secs: number
+  level: number
+  shape: Shape
+  fixedSpeed?: boolean
+  dip?: number
+  recovery?: number
+  valve?: ValveTiming
+  travel?: { low: number; high: number }
+}
 export type Point = { at: number; pos: number }
+export type UltraRules = {
+  fitFloor?: boolean
+  minSpeed?: number
+  maxSpeed?: number
+  low?: number
+  high?: number
+}
 export type Plan = {
   id: string
   title: string
@@ -12,6 +39,9 @@ export type Plan = {
   points?: Point[]
   declaredMs?: number
   pump?: boolean
+  forModel?: Model
+  glideRules?: GlideRules
+  ultraRules?: UltraRules
 }
 export type Limits = {
   speed: number
@@ -28,6 +58,8 @@ export type Device = {
   temp?: number
   pressure?: number
   pressureTarget?: number
+  strokePlusValve?: boolean
+  strokeMinusValve?: boolean
   pressureAt?: number
   sequence?: number
   pumpSync?: boolean
@@ -39,14 +71,28 @@ export type Device = {
 export type Saved = {
   plans: Plan[]
   favorites: string[]
-  history: { title: string; ms: number; time: number; live: boolean }[]
+  history: { title: string; ms: number; time: number; live: boolean; model?: Model }[]
   limits: Limits
   mediaOptions?: { custom: boolean; speed: number; low: number; high: number }
+  glideMedia?: { custom: boolean; speed: number; low: number; high: number }
+  glideLimits?: Limits
+  pumpLimits?: Limits
+  uploadNoticeShown?: boolean
+  confirmEveryStart?: boolean
   privateMode: boolean
   reduce: boolean
 }
 export const defaults: Limits = { speed: 40, low: 15, high: 85, minutes: 30, offset: 0, vacuum: 0 }
-export const shapes: Shape[] = ['Steady', 'Rise', 'Wave', 'Fall', 'Pulse', 'Break']
+export const shapes: Shape[] = [
+  'Steady',
+  'Rise',
+  'Wave',
+  'Fall',
+  'Pulse',
+  'Heartbeat',
+  'Drift',
+  'Break',
+]
 export const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x))
 export const duration = (p: Plan) =>
   (p.points ? (p.declaredMs ?? p.points.at(-1)?.at) : undefined) ??
@@ -154,6 +200,11 @@ export function checkLimits(l: Limits) {
 }
 export function validate(p: Plan) {
   check(
+    p.forModel === undefined ||
+      (typeof p.forModel === 'string' && Object.hasOwn(models, p.forModel)),
+    'Unknown session model.',
+  )
+  check(
     typeof p.title === 'string' && p.title.trim() && p.title.length <= 70,
     'Give this session a title.',
   )
@@ -161,6 +212,73 @@ export function validate(p: Plan) {
     Array.isArray(p.phases) && p.phases.length > 0 && p.phases.length <= 100,
     'Use 1–100 phases.',
   )
+  check(
+    !(hasTravel(p) && hasValves(p)),
+    'Travel ranges and stroke valves require different devices.',
+  )
+  check(
+    !(p.pump || p.points) ||
+      !p.phases.some(
+        (s) =>
+          s.dip !== undefined ||
+          s.recovery !== undefined ||
+          s.fixedSpeed !== undefined ||
+          s.travel !== undefined ||
+          s.valve !== undefined,
+      ),
+    'Unexpected motor controls in this project.',
+  )
+  const rules = p.glideRules
+  if (rules !== undefined) {
+    check(
+      p.forModel === 'glide' &&
+        !p.pump &&
+        !p.points &&
+        rules &&
+        typeof rules === 'object' &&
+        !Array.isArray(rules),
+      'Invalid VacuGlide limits.',
+    )
+    for (const [key, value] of Object.entries(rules)) {
+      check(
+        ['plusRun', 'minusRun', 'plusTotal', 'minusTotal', 'minSpeed', 'maxSpeed'].includes(key),
+        'Unknown VacuGlide limit.',
+      )
+      int(value, 0, key.endsWith('Speed') ? 100 : 10000, 'VacuGlide limit')
+    }
+    if (rules.minSpeed !== undefined || rules.maxSpeed !== undefined)
+      check((rules.maxSpeed ?? 0) >= Math.max(1, rules.minSpeed ?? 0), 'Check the speed range.')
+  }
+  const ultra = p.ultraRules
+  if (ultra !== undefined) {
+    check(
+      p.forModel === 'ultra' &&
+        !p.points &&
+        !p.pump &&
+        ultra &&
+        typeof ultra === 'object' &&
+        !Array.isArray(ultra),
+      'Invalid Ultra limits.',
+    )
+    check(
+      Object.keys(ultra).every((k) =>
+        ['minSpeed', 'maxSpeed', 'low', 'high', 'fitFloor'].includes(k),
+      ),
+      'Unknown Ultra limit.',
+    )
+    if (ultra.minSpeed !== undefined || ultra.maxSpeed !== undefined) {
+      int(ultra.minSpeed!, 1, 100, 'Minimum target speed')
+      int(ultra.maxSpeed!, ultra.minSpeed!, 100, 'Maximum target speed')
+    }
+    if (ultra.fitFloor !== undefined)
+      check(ultra.fitFloor === true && ultra.minSpeed !== undefined, 'Invalid speed floor setting.')
+    if (ultra.low !== undefined || ultra.high !== undefined) {
+      int(ultra.low!, 0, 90, 'Travel start')
+      int(ultra.high!, ultra.low! + 10, 100, 'Travel end')
+    }
+  }
+  const speedRules = ultra ?? rules
+  const budget = strokeBudget(rules ?? {})
   if (p.points) {
     check(
       p.phases.length === 1 &&
@@ -199,11 +317,73 @@ export function validate(p: Plan) {
           validVacuum(s.level) && (s.shape !== 'Hold' || s.level > 0),
           'Choose a hold target from 0.5 to ' +
             MAX_INHG +
-            ' inHg in 0.5 steps. Use Break for zero.',
+            ' inHg in 0.5 steps. Choose Release for zero.',
         )
-      } else int(s.level, 0, 100, 'Intensity')
+      } else {
+        check(
+          s.fixedSpeed === undefined || typeof s.fixedSpeed === 'boolean',
+          'Invalid speed setting.',
+        )
+        if (s.dip !== undefined)
+          check(
+            s.shape !== 'Break' && Number.isFinite(s.dip) && s.dip >= 0.25 && s.dip <= 0.75,
+            'Invalid slowdown position.',
+          )
+        if (s.recovery !== undefined)
+          check(
+            s.shape !== 'Break' &&
+              Number.isFinite(s.recovery) &&
+              s.recovery >= 0.1 &&
+              s.recovery <= 0.4,
+            'Invalid recovery interval.',
+          )
+        if (s.fixedSpeed)
+          check(
+            Number.isFinite(s.level) && s.level >= 0 && s.level <= 100,
+            'Speed must be between 0 and 100%.',
+          )
+        else int(s.level, 0, 100, 'Speed')
+        if (ultra?.low !== undefined && s.shape !== 'Break')
+          check(
+            s.travel && s.travel.low >= ultra.low && s.travel.high <= ultra.high!,
+            'Keep “' + s.name + '” within the prompt travel range.',
+          )
+        if (speedRules?.maxSpeed !== undefined && s.shape !== 'Break') {
+          check(
+            s.fixedSpeed && s.level >= (speedRules.minSpeed ?? 0) && s.level <= speedRules.maxSpeed,
+            'Keep “' + s.name + '” within the prompt speed range or choose a break.',
+          )
+        }
+        if (s.travel !== undefined) {
+          check(s.travel && s.shape !== 'Break', 'Remove travel from a break.')
+          int(s.travel.low, 0, 90, 'Travel minimum')
+          int(s.travel.high, s.travel.low + 10, 100, 'Travel maximum')
+        }
+        if (s.valve !== undefined) {
+          const v = s.valve
+          check(v && (v.side === 'minus' || v.side === 'plus'), 'Choose Stroke − or Stroke +.')
+          check(s.shape !== 'Break' && s.level > 0, 'Set a phase speed or close the valve.')
+          int(v.delaySecs, 0, s.secs - 1, 'Valve delay in seconds')
+          int(v.openMs, 1, (s.secs - v.delaySecs) * 1000, 'Valve open time in ms')
+          check(
+            v.closedSecs === 0 ||
+              (Number.isFinite(v.closedSecs) &&
+                v.closedSecs >= 1 &&
+                v.closedSecs <= 3600 &&
+                Math.round(v.closedSecs * 1000) / 1000 === v.closedSecs),
+            'Set a closed gap of 1–3600 seconds, or 0 for one opening.',
+          )
+          if (v.maxPulses !== undefined) int(v.maxPulses, 1, 10000, 'Pulse count')
+          check(
+            budget.reserve(v.side, pulseCount(s.secs, v)),
+            strokeName(v.side) + ' exceeds the prompt limit in “' + s.name + '”.',
+          )
+          budget.confirm(v.side)
+        }
+      }
     }
   }
+  if (p.forModel) check(compatible(p, p.forModel), 'Session settings do not match its device.')
   check(duration(p) <= 16777214, 'Session exceeds device timeline limit.')
 }
 export function importMotion(text: string, name: string): Plan {
@@ -245,17 +425,63 @@ export function locate(p: Plan, ms: number) {
   }
   throw Error('Missing phase')
 }
-export function intensity(s: Phase, f: number) {
+const bottoms = {
+  Steady: 0,
+  Hold: 0,
+  Rise: 0.35,
+  Fall: 0.2,
+  Wave: 0.44,
+  Pulse: 0.45,
+  Heartbeat: 0.4,
+  Drift: 0.42,
+}
+export function intensity(s: Phase, f: number, floor = 0) {
   if (s.shape === 'Break') return 0
-  const amount = {
-    Steady: 1,
-    Hold: 1,
-    Rise: 0.35 + 0.65 * f,
-    Fall: 1 - 0.8 * f,
-    Wave: 0.72 - 0.28 * Math.cos(8 * Math.PI * f),
-    Pulse: Math.floor(f * 12) % 2 ? 0.45 : 1,
+  let amount = 1
+  switch (s.shape) {
+    case 'Rise':
+      amount = 0.35 + 0.65 * f
+      break
+    case 'Fall':
+      amount = 1 - 0.8 * f
+      break
+    case 'Wave':
+      amount = 0.72 - 0.28 * Math.cos(8 * Math.PI * f)
+      break
+    case 'Pulse':
+      amount = Math.floor(f * 12) % 2 ? 0.45 : 1
+      break
+    case 'Heartbeat': {
+      // Two rounded pulses per cycle, followed by slow motion. Fit whole
+      // cycles so the same hint survives a phase edit or a project reload.
+      const recovery = s.recovery ?? 0.4
+      const cycles = Math.max(1, Math.round((s.secs * (1 - recovery)) / 4))
+      const beat = ((cycles * f) % 1) / (1 - recovery)
+      amount = beat >= 1 ? 0.4 : 0.7 - 0.3 * Math.cos(4 * Math.PI * beat)
+      break
+    }
+    case 'Drift': {
+      const cycles = Math.max(1, Math.round(s.secs / 24))
+      const u = 2 * Math.PI * f
+      amount = 0.71 - 0.29 * Math.cos(cycles * u + 0.55 * Math.sin(u) + 0.22 * Math.sin(2 * u))
+      break
+    }
   }
-  return s.level * amount[s.shape]
+  const bottom = bottoms[s.shape]
+  let speed = floor
+    ? floor + (s.level - floor) * clamp((amount - bottom) / (1 - bottom), 0, 1)
+    : s.level * amount
+  if (s.recovery && s.shape !== 'Heartbeat') {
+    const start = 1 - s.recovery
+    // Ease into the slow part of each cycle without adding a stop.
+    const mix = clamp((f - start) / (s.recovery * 0.25), 0, 1)
+    speed -= mix * (speed - (floor || speed * 0.4))
+  }
+  if (s.dip) {
+    const distance = Math.abs(f - s.dip) / Math.min(0.18, 3 / s.secs)
+    if (distance < 1) speed -= (speed - floor) * 0.3 * (1 + Math.cos(Math.PI * distance))
+  }
+  return clamp(speed, 0, s.level)
 }
 // Keep the source clock intact. Only add a stationary tail or trim the
 // small end discrepancy after validating the pair in compilePlayback.
@@ -314,10 +540,52 @@ function simplify(points: Point[]) {
   for (let i = n - 1; i >= 0; i = back[i]) result.push(points[i])
   return result.reverse()
 }
+// VacuGlide reads slopes. A partially completed sweep at the end of a
+// phase can otherwise fall below a requested speed floor. Use pairs of
+// equal intervals that fill whole seconds and return to zero each time.
+function compileGlideRange(p: Plan, cap: number, minimum: number) {
+  const actions: Point[] = [{ at: 0, pos: 0 }]
+  let t = 0
+  for (const s of p.phases) {
+    if (s.shape === 'Break') {
+      t += s.secs * 1000
+      actions.push({ at: t, pos: 0 })
+      continue
+    }
+    check(s.level <= cap, 'Speed in “' + s.name + '” exceeds your ' + cap + '% speed limit.')
+    // Each position is an integer. Prefer smaller intervals for patterns,
+    // then the closest representable fixed speed under the requested peak.
+    const grids = [100, 125, 250, 500].map((dt) => ({
+      dt,
+      lo: Math.ceil((minimum * 6 * dt) / 1000),
+      hi: Math.min(100, Math.floor((s.level * 6 * dt) / 1000)),
+    }))
+    const exact = grids.find((g) => g.lo <= g.hi)
+    const { dt, lo, hi } = exact ?? grids.reduce((a, b) => (b.hi / b.dt > a.hi / a.dt ? b : a))
+    check(hi * 1000 >= 25 * dt, 'This speed is below the VacuGlide script threshold.')
+    check(
+      exact || minimum === s.level,
+      'The requested speed band is too narrow for script timing. Widen it by one percentage point.',
+    )
+    const span = s.secs * 1000
+    for (let elapsed = 0; elapsed < span; elapsed += 2 * dt) {
+      const speed = intensity(s, elapsed / span, minimum)
+      const pos = exact ? clamp(Math.round((speed * 6 * dt) / 1000), lo, hi) : hi
+      actions.push({ at: t + dt, pos }, { at: t + 2 * dt, pos: 0 })
+      t += 2 * dt
+      check(actions.length <= 100000, 'Too many motion points. Shorten the session.')
+    }
+  }
+  return actions
+}
+
 export function compile(p: Plan, l: Limits, model: Model, mediaEnd?: number) {
   checkLimits(l)
   validate(p)
-  check(!!p.pump === (model === 'pump'), 'Choose a compatible session.')
+  check(
+    compatible(p, model),
+    'Choose a compatible session. Timed valves require VacuGlide 2. Travel ranges require AI Ultra.',
+  )
   check(
     (mediaEnd !== undefined && !p.pump) || duration(p) <= l.minutes * 60000,
     'Over the ' + l.minutes + ' min session limit. Shorten this session or change Settings.',
@@ -341,6 +609,8 @@ export function compile(p: Plan, l: Limits, model: Model, mediaEnd?: number) {
       }),
     }
   }
+  if (model === 'glide' && p.glideRules?.minSpeed !== undefined)
+    return { actions: compileGlideRange(p, l.speed, p.glideRules.minSpeed) }
   const lo = model === 'glide' ? 0 : l.low,
     hi = model === 'glide' ? 100 : l.high
   const rate = ((model === 'glide' ? 600 : 400) * l.speed) / 100
@@ -362,22 +632,66 @@ export function compile(p: Plan, l: Limits, model: Model, mediaEnd?: number) {
     })
     return { actions: filterRates(actions, model) }
   }
-  const actions: Point[] = [{ at: 0, pos: lo }]
-  let pos = lo,
+  const initial = p.phases[0].travel?.low ?? lo
+  const actions: Point[] = [{ at: 0, pos: initial }]
+  let pos = initial,
     t = 0,
-    goal = hi
+    ascending = true
   for (const s of p.phases) {
+    const lower = s.travel?.low ?? lo,
+      upper = s.travel?.high ?? hi
+    check(
+      lower >= lo && upper <= hi,
+      'Travel in “' + s.name + '” exceeds your ' + lo + '–' + hi + '% range.',
+    )
+    check(
+      peakSpeed(s, l.speed) <= l.speed,
+      'Speed in “' + s.name + '” exceeds your ' + l.speed + '% speed limit.',
+    )
+    // Preserve the incoming position and approach a new region at the phase rate.
+    if (pos <= lower) ascending = true
+    if (pos >= upper) ascending = false
+    let goal = ascending ? upper : lower
+    const phaseRate = s.fixedSpeed ? (model === 'glide' ? 600 : 400) : rate
+    const floor =
+      p.ultraRules?.fitFloor && s.shape !== 'Break' ? (p.ultraRules.minSpeed ?? 0) * 4 : 0
     const start = t,
       end = t + s.secs * 1000
     while (t < end) {
-      const speed = (rate * intensity(s, (t - start) / (end - start))) / 100
-      let dt = speed > 0 ? Math.max(70, Math.ceil((Math.abs(goal - pos) * 1000) / speed)) : end - t
-      if (end - t - dt < 70) dt = end - t
-      const diff = Math.min(Math.abs(goal - pos), Math.floor((speed * dt) / 1000))
+      const speed =
+        (phaseRate * intensity(s, (t - start) / (end - start), p.ultraRules?.minSpeed)) / 100
+      // At a region change a short remaining leg can be too short to move
+      // at the requested floor for 70 ms. Turn toward the farther endpoint.
+      const remaining = end - t
+      if (floor && pos >= lower && pos <= upper && Math.abs(goal - pos) * 1000 < floor * 70) {
+        const other = ascending ? lower : upper
+        if (Math.abs(other - pos) > Math.abs(goal - pos)) {
+          ascending = !ascending
+          goal = other
+        }
+      }
+      const distance = Math.abs(goal - pos)
+      let dt = speed > 0 ? Math.max(70, Math.ceil((distance * 1000) / speed)) : remaining
+      if (remaining - dt < 70) {
+        // Leave a legal final leg instead of stretching a short move to
+        // consume all the time. Never extend travel or exceed the phase peak.
+        dt =
+          floor && remaining >= 140 && distance * 1000 < floor * remaining
+            ? remaining - 70
+            : remaining
+      }
+      let diff = Math.min(distance, Math.floor((speed * dt) / 1000))
+      if (floor && diff * 1000 < floor * dt) {
+        const required = Math.ceil((floor * dt) / 1000)
+        if (required <= distance && required * 1000 <= s.level * 4 * dt) diff = required
+      }
       pos += Math.sign(goal - pos) * diff
       t += dt
       actions.push({ at: t, pos })
-      if (pos === goal) goal = goal === hi ? lo : hi
+      if (pos === goal) {
+        ascending = !ascending
+        goal = ascending ? upper : lower
+      }
       check(actions.length <= 100000, 'Too many motion points. Shorten the session.')
     }
   }
@@ -463,7 +777,13 @@ export function generate(
     phases,
   }
 }
-export type MotorDrive = { speed: number; low: number; high: number; seconds: number }
+export type MotorDrive = {
+  speed: number
+  low: number
+  high: number
+  seconds: number
+  automation?: PulseSetting
+}
 export type Drive = MotorDrive | { targetInHg: number; seconds: number }
 export function validateDrive(d: Drive, limits: Limits, model: Model) {
   checkLimits(limits)
@@ -476,7 +796,7 @@ export function validateDrive(d: Drive, limits: Limits, model: Model) {
     )
   } else {
     check(model === 'ultra' || model === 'glide', 'Choose a compatible manual control.')
-    int(d.speed, model === 'glide' ? 5 : 1, limits.speed, 'Manual speed')
+    int(d.speed, 1, limits.speed, 'Manual speed')
     if (model === 'ultra') {
       int(d.low, limits.low, limits.high - 10, 'Travel minimum')
       int(d.high, d.low + 10, limits.high, 'Travel maximum')

@@ -1,4 +1,5 @@
-import React, { useState, useRef } from 'react'
+import packageInfo from '../package.json'
+import React, { useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -6,191 +7,110 @@ import {
   Pause,
   Square,
   ChevronRight,
-  ChevronDown,
   CircleHelp,
   Clapperboard,
   LayoutDashboard,
   LibraryBig,
   LockKeyhole,
-  Plug,
   Gauge,
   X,
-  ShieldCheck,
   SlidersHorizontal,
   SlidersVertical,
   Settings,
   TriangleAlert,
-  Unplug,
   WandSparkles,
 } from 'lucide-react'
 import './style.css'
-import { models, clock, type Model } from './engine.ts'
+import { profiles } from './profiles.ts'
+import { DeviceConnection } from './DeviceConnection.tsx'
+import { models, clock } from './engine.ts'
 import { useDeck, pages, type Deck } from './useDeck.ts'
 import { Logo, DeviceArt } from './visuals.tsx'
-import { StopButton, Switch, Range, Modal } from './ui.tsx'
+import { StopButton, Switch, Range, Modal, Dual } from './ui.tsx'
 import { PumpMeter, VacuumLimit } from './Pump.tsx'
 import { ManualDrive } from './ManualDrive.tsx'
 import { Dashboard } from './dashboard.tsx'
 import { Generator, Studio, Library } from './studio.tsx'
 
 import { Media } from './Media.tsx'
+import { DeviceMenu, deviceAttention } from './DeviceMenu.tsx'
+import { PairedMode, PairOverview, PairSetup, PairLimitsPanel } from './PairedMode.tsx'
 function Preferences({ d }: { d: Deck }) {
-  const [token, change] = useState(''),
-    [keep, save] = useState(false)
-  const stored = d.remembered.includes(d.model),
-    dev = d.device
+  const [setup, setSetup] = React.useState(false)
+  const paired = setup || d.pair.engaged
   return (
     <div className="stack">
-      <section className="panel stack">
-        <div className="apart">
-          <h2>
-            <Plug />
-            Device connection
-          </h2>
-          <span className={'badge ' + (dev ? 'live' : '')}>
-            <i />
-            {dev ? 'Live connection' : 'Simulation'}
-          </span>
-        </div>
-        <div className="row models">
-          {(Object.keys(models) as Model[]).map((m) => (
-            <button
-              key={m}
-              className={'secondary ' + (d.model === m ? 'chosen' : '')}
-              disabled={!!dev || d.deviceLocked}
-              onClick={() => {
-                d.switchModel(m)
-                change('')
-                save(false)
-              }}
-            >
-              <DeviceArt model={m} />
-              {models[m]}
-            </button>
-          ))}
-        </div>
-        {dev ? (
-          <>
-            <div className="metrics">
-              {Object.entries({
-                Status: dev.mode.replaceAll('_', ' ').toLowerCase(),
-                Firmware: dev.firmware,
-                'Global stop': dev.hotkey ? 'Ctrl + Shift + Space' : 'Unavailable',
-                ...(!d.pump && { 'Button feed': dev.events ? 'Online' : 'Unavailable' }),
-                ...(dev.temp !== undefined ? { Motor: dev.temp + ' °C' } : {}),
-              }).map(([k, v]) => (
-                <div key={k}>
-                  <small>{k}</small>
-                  <b>{v}</b>
-                </div>
-              ))}
-            </div>
-            <div className="row">
-              <button className="secondary" disabled={d.busy} onClick={d.disconnect}>
-                <Unplug />
-                Disconnect
-              </button>
-              {stored && (
-                <button className="textbtn" onClick={d.forget}>
-                  Forget token
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <p>
-              Preview without a device or enter your token here to connect through Autoblow. Enable
-              online mode on your device first. Only one device can be connected at a time.
-            </p>
-            <div className="row">
-              <input
-                type="password"
-                aria-label="Device token"
-                disabled={d.busy}
-                autoComplete="off"
-                className="grow"
-                placeholder={stored ? 'Using encrypted token • type to replace' : 'Device token'}
-                value={token}
-                onChange={(e) => change(e.target.value)}
-              />
-              <button
-                className="primary"
-                disabled={d.deviceLocked || (!token.trim() && !stored)}
-                onClick={() => {
-                  void d.connect(token, keep)
-                  change('')
-                }}
-              >
-                <Plug />
-                {d.busy ? 'Please wait…' : 'Connect'}
-              </button>
-            </div>
-            <div className="row">
-              <Switch name="Remember token" checked={keep} on={save} disabled={d.busy} />
-              <small>Remember token with Windows encryption</small>
-              <span className="spacer" />
-              {stored && (
-                <button className="textbtn" onClick={d.forget}>
-                  Forget token
-                </button>
-              )}
-            </div>
-          </>
-        )}
-        <div className="info">
-          <ShieldCheck />
-          <p>
-            Test without body contact first. Keep the{' '}
-            {d.pump ? 'physical emergency release' : 'power control'} within reach. Network loss can
-            prevent a stop.{' '}
-            {d.pump
-              ? 'Manual Drive holds one target. Stop requests release. Confirm zero pressure on your device.'
-              : 'Online buttons may depend on the event stream.'}{' '}
-            Scripts are uploaded to Autoblow and retained for 9 days. The service can log commands.
-          </p>
-        </div>
-      </section>
+      {paired ? (
+        <PairSetup d={d} back={() => setSetup(false)} />
+      ) : (
+        <DeviceConnection d={d} setup={() => setSetup(true)} />
+      )}
       <div className="split equal">
-        <section className="panel stack">
-          <h2>
-            <SlidersHorizontal />
-            Session & manual limits
-          </h2>
-          <Range
-            name="Maximum session"
-            unit=" min"
-            min={1}
-            max={120}
-            value={d.limits.minutes}
-            on={(minutes) => d.adjust({ minutes })}
-            disabled={d.deviceLocked}
-          />
-          {d.pump ? (
-            <VacuumLimit d={d} />
-          ) : (
+        {paired ? (
+          <PairLimitsPanel d={d} />
+        ) : (
+          <section className="panel stack">
+            <h2>
+              <SlidersHorizontal />
+              {models[d.model]} limits
+            </h2>
             <Range
-              name="Speed limit"
+              name="Maximum session"
+              unit=" min"
               min={1}
-              value={d.limits.speed}
-              on={(speed) => d.adjust({ speed })}
+              max={120}
+              value={d.limits.minutes}
+              on={(minutes) => d.adjust({ minutes })}
               disabled={d.deviceLocked}
             />
-          )}
-          <p>
-            {d.pump
-              ? 'Set hold targets in Session studio. A limit of zero blocks holds. The colors match the dial. They don’t indicate a safe pressure for you.'
-              : d.model === 'glide'
-                ? 'VacuGlide uses speed only. Changes below 25 position units per second become still intervals.'
-                : 'Speed is a percentage of the documented script rate. Imported points are remapped to the selected range and rate.'}{' '}
-            {!d.pump && 'Media Center has separate motion settings.'}
-          </p>
-        </section>
+            {d.pump ? (
+              <VacuumLimit d={d} />
+            ) : (
+              <Range
+                name="Speed limit"
+                min={1}
+                value={d.limits.speed}
+                on={(speed) => d.adjust({ speed })}
+                disabled={d.deviceLocked}
+              />
+            )}
+            {d.model === 'ultra' && (
+              <Dual
+                low={d.limits.low}
+                high={d.limits.high}
+                disabled={d.deviceLocked}
+                on={(low, high) => d.adjust({ low, high })}
+              />
+            )}
+            <p>
+              {d.pump
+                ? 'Set hold targets in Session studio. A limit of zero blocks holds. The colors match the dial. They don’t indicate a safe pressure for you.'
+                : d.model === 'glide'
+                  ? 'Use timed valve openings in Studio or hold the stroke buttons in Manual Drive. This limit applies to motor speed.'
+                  : 'Speed is a percentage of the documented script rate. Imported points are remapped to the selected range and rate.'}{' '}
+              {!d.pump && 'Media Center has separate motion settings.'}
+            </p>
+          </section>
+        )}
         <section className="panel stack">
           <h2>
             <LockKeyhole />
-            Privacy & display
+            Playback & privacy
           </h2>
+          <div className="apart">
+            Confirm every live start
+            <Switch
+              name="Confirm every live start"
+              checked={!!d.data.confirmEveryStart}
+              on={(confirmEveryStart) => d.patch({ confirmEveryStart })}
+              disabled={!d.ready || d.busy}
+            />
+          </div>
+          <p>
+            {d.data.confirmEveryStart
+              ? 'Ask on every live start and resume. Seeking and live slider edits stay uninterrupted.'
+              : 'Confirm the first start after connecting. Ask again for wider limits, original media, an untimed run or new valve automation.'}
+          </p>
           <div className="apart">
             Private mode{' '}
             <Switch
@@ -242,7 +162,9 @@ function App() {
       >
         <Icon />
         {pages[i]}
-        {d.owner && d.nowPage === i && <i className="playing-dot" />}
+        {((d.owner && d.nowPage === i) || (d.pair.playing && i === 6)) && (
+          <i className="playing-dot" />
+        )}
       </button>
     )
   }
@@ -268,18 +190,44 @@ function App() {
           {[0, 6, 1, 2, 3, 4].map(button)}
         </div>
         <div className="spacer" />
-        <button className="device-card" title="Device settings" onClick={() => d.go(5)}>
-          <div className="apart">
-            <div className="cap">Device</div>
-            <ChevronRight size={15} />
-          </div>
-          <DeviceArt model={d.model} />
-          <b>{models[d.model]}</b>
-          <span className={d.device ? 'connected' : ''}>
-            <i />
-            {d.device ? d.device.mode.toLowerCase().replaceAll('_', ' ') : 'Simulated'}
-          </span>
-        </button>
+        {d.pair.engaged ? (
+          <button className="device-card duo-card" onClick={() => d.go(5)}>
+            <div className="apart">
+              <div className="cap">Device pair</div>
+              <ChevronRight size={15} />
+            </div>
+            <div className="row">
+              <DeviceArt model="ultra" />
+              <DeviceArt model="glide" />
+            </div>
+            <b>Ultra + VacuGlide 2</b>
+            <span className={d.pair.live ? 'connected' : ''}>
+              <i />
+              {d.pair.fault
+                ? 'Check devices'
+                : d.pair.sim
+                  ? 'Simulating'
+                  : d.pair.playing
+                    ? 'Running'
+                    : d.pair.trial
+                      ? 'Simulation'
+                      : 'Idle'}
+            </span>
+          </button>
+        ) : (
+          <button className="device-card" title="Device settings" onClick={() => d.go(5)}>
+            <div className="apart">
+              <div className="cap">Device</div>
+              <ChevronRight size={15} />
+            </div>
+            <DeviceArt model={d.model} />
+            <b>{models[d.model]}</b>
+            <span className={d.device ? 'connected' : ''}>
+              <i />
+              {d.device ? d.device.mode.toLowerCase().replaceAll('_', ' ') : 'Simulated'}
+            </span>
+          </button>
+        )}
         <div className="navbottom">
           {button(5)}
           <button className="navitem" onClick={() => d.show('help')}>
@@ -322,15 +270,31 @@ function App() {
               </button>
             </div>
           )}
-          <button className={'badge ' + (d.device ? 'live' : '')} onClick={() => d.go(5)}>
-            <i />
-            {d.device ? 'Live · ' + models[d.model] : 'Simulation'}
-            <ChevronDown size={14} />
-          </button>
+          <DeviceMenu d={d} />
           <div className="divider" />
-          <StopButton on={() => void d.stop()} />
+          <StopButton quiet={!deviceAttention(d)} both={d.pair.engaged} on={() => void d.stop()} />
         </header>
         <div className="content">
+          {d.pair.fault && (
+            <div role="alert" className="alert critical">
+              <TriangleAlert />
+              {d.pair.message}
+              <button className="stop" onClick={() => void d.pair.stop()}>
+                Retry stop
+              </button>
+            </div>
+          )}
+          {d.pair.engaged && ![0, 5, 6].includes(current) && (
+            <div className="pair-strip apart">
+              <span>
+                Paired Mode ·{' '}
+                {d.pair.playing ? clock(d.pair.elapsed) : 'Single-device controls unavailable'}
+              </span>
+              <button className="textbtn" onClick={() => d.go(6)}>
+                Open Manual Drive <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
           {d.warning && (
             <div role="alert" className="alert critical">
               <TriangleAlert />
@@ -340,19 +304,30 @@ function App() {
               </button>
             </div>
           )}
-          {d.pump && <PumpMeter d={d} />}
-          <div hidden={current !== 6}>
-            <ManualDrive
-              key={[d.model, d.limits.low, d.limits.high, d.limits.minutes, d.limits.speed].join(
-                '-',
-              )}
-              d={d}
-            />
-          </div>
-          {current === 0 && <Dashboard d={d} />}
+          {!d.pair.engaged && d.pump && (d.device || d.owner || ![2, 4].includes(current)) && (
+            <PumpMeter d={d} />
+          )}
+          {d.manualOnly && [2, 3].includes(current) && (
+            <p className="info firmware-info">
+              This VacuPump supports Manual Drive. Sync firmware is required to play routines or
+              videos.
+            </p>
+          )}
+          {!d.pair.engaged && (
+            <div hidden={current !== 6}>
+              <ManualDrive
+                key={[d.model, d.limits.low, d.limits.high, d.limits.minutes, d.limits.speed].join(
+                  '-',
+                )}
+                d={d}
+              />
+            </div>
+          )}
+          {current === 6 && d.pair.engaged && <PairedMode d={d} />}
+          {current === 0 && (d.pair.engaged ? <PairOverview d={d} /> : <Dashboard d={d} />)}
           {current === 1 && <Studio d={d} />}
           <div hidden={current !== 2}>
-            <Generator d={d} />
+            <Generator key={d.model} d={d} />
           </div>
           <Media d={d} />
           {current === 4 && <Library d={d} />}
@@ -383,8 +358,16 @@ function App() {
             the physical power or release control accessible.
           </p>
           <p>
-            Import a .funscript, a two-column CSV (milliseconds, position) or an editable
-            .pulse.json project. PulseDeck 1.5
+            <strong>{models[d.model]}</strong> · {profiles[d.model].help}
+          </p>
+          {d.model === 'ultra' && (
+            <p>
+              With the Ultra button feed online, press Pause on the device to pause a session or
+              video. Press it again to resume. In Manual Drive it ends the run.
+            </p>
+          )}
+          <p>
+            {profiles[d.model].formats}. PulseDeck {packageInfo.version}
           </p>
         </Modal>
       )}

@@ -17,12 +17,26 @@ async function launch() {
       ...(packaged ? [] : ['.']),
       '--user-data-dir=' + user,
       '--disable-gpu',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-background-timer-throttling',
       '--no-first-run',
     ],
     timeout: 18000,
   })
+  // Keep the temporary test profile hidden, including during ready-to-show.
+  await app.evaluate(({ BrowserWindow, app }) => {
+    const hide = (win) => {
+      win.setSkipTaskbar(true)
+      // Keep a compositor surface so Playwright can capture the renderer on Windows.
+      win.setOpacity(0)
+      win.setIgnoreMouseEvents(true)
+      win.setFocusable(false)
+    }
+    app.on('browser-window-created', (_, win) => hide(win))
+    for (const win of BrowserWindow.getAllWindows()) hide(win)
+  })
   win = await app.firstWindow({ timeout: 15000 })
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
   win.setDefaultTimeout(8000)
   win.on('pageerror', (e) => {
     console.error(e.message)
@@ -37,19 +51,1163 @@ async function launch() {
 const click = (name) => win.getByRole('button', { name, exact: true }).first().click()
 const snap = async (name) => {
   await win.waitForTimeout(180)
-  await win.screenshot({ path: path.join(out, name + '.png') })
+  await win.screenshot({ timeout: 25000, path: path.join(out, name + '.png') })
 }
 const size = (width, height) =>
   app.evaluate(
     ({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setContentSize(x, y),
     [width, height],
   )
+async function testGlide() {
+  await size(1360, 910)
+  await click('Settings')
+  await click('VacuGlide 2')
+  await click('Manual Drive')
+  const remote = win.locator('.glide-remote')
+  const speed = remote.getByRole('slider', { name: 'Motor speed' })
+  const button = (name) => remote.getByRole('button', { name, exact: true })
+  const minus = button('Stroke −'),
+    plus = button('Stroke +')
+  assert.ok(await plus.isDisabled())
+  assert.equal(await speed.getAttribute('aria-orientation'), 'vertical')
+  assert.equal(await speed.getAttribute('max'), '40')
+  await remote.locator('summary').click()
+  assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
+  await click('Start simulation')
+  await button('Pulse Stroke +').click()
+  await button('Medium').click()
+  await snap('glide-demo')
+  await button('Pulse Stroke −').click()
+  await minus.focus()
+  await win.keyboard.down('Space')
+  await remote.getByText('Simulating Stroke −').waitFor()
+  assert.ok(await plus.isDisabled())
+  await win.keyboard.up('Space')
+  await remote.getByText('Simulating', { exact: true }).waitFor()
+  await speed.press('Home')
+  await button('Start simulation').waitFor()
+  assert.ok(await button('Start simulation').isDisabled())
+  await speed.fill('20')
+  await snap('glide-preview')
+  await click('Settings')
+  await app.evaluate(({ dialog }) => {
+    const state = {
+      operationalMode: 'ONLINE_CONNECTED',
+      targetSpeed: 0,
+      strokePlusValve: false,
+      strokeMinusValve: false,
+    }
+    globalThis.glideTest = { state, writes: [], accept: true }
+    dialog.showMessageBox = async (_, details) => {
+      globalThis.glideTest.detail = details.detail
+      return { response: globalThis.glideTest.accept ? 1 : 0 }
+    }
+    globalThis.fetch = async (url, options) => {
+      if (new URL(url).pathname === '/events/stream') return new Response(new ReadableStream())
+      if (options.headers['x-device-token'] !== 'fake-glide') throw Error('Wrong mock credential')
+      const path = new URL(url).pathname.split('/vacuglide/')[1]
+      if (path === 'connected' || path === 'info')
+        return Response.json({
+          connected: true,
+          deviceType: 'vacuglide',
+          cluster: 'us-east-1.autoblowapi.com',
+          firmwareVersion: 'mock',
+        })
+      if (options.method === 'PUT') {
+        const body = options.body ? JSON.parse(options.body) : null
+        globalThis.glideTest.writes.push([path, body])
+        if (path === 'target-speed')
+          Object.assign(state, {
+            targetSpeed: body.targetSpeed,
+            operationalMode: 'TARGET_SPEED_PLAYING',
+          })
+        else if (path === 'target-speed/stop') state.operationalMode = 'TARGET_SPEED_PAUSED'
+        else if (path === 'valve/stroke-plus') state.strokePlusValve = body.valveState
+        else if (path === 'valve/stroke-minus') state.strokeMinusValve = body.valveState
+        else throw Error('Unexpected command')
+      }
+      return Response.json(state)
+    }
+  })
+  await win.getByLabel('Device token').fill('fake-glide')
+  await click('Connect')
+  await win.getByRole('button', { name: 'Disconnect' }).waitFor()
+  await click('Manual Drive')
+  await button('Low').click()
+  await click('Start device')
+  await button('End run').waitFor()
+  assert.match(
+    await app.evaluate(() => globalThis.glideTest.detail),
+    /Stroke − .*300 ms every 12 s/,
+  )
+  await button('Off').click()
+  await speed.fill('30')
+  await win.locator('.drive-values').getByText('30%').waitFor()
+  await minus.hover()
+  await win.mouse.down()
+  await remote.getByText('Stroke − open').waitFor()
+  await win.mouse.move(30, 20)
+  await win.mouse.up()
+  await remote.getByText('Both valves closed').waitFor()
+  await button('Pulse Stroke +').click()
+  await app.evaluate(() => {
+    globalThis.glideTest.accept = false
+  })
+  await button('High').click()
+  await win.waitForTimeout(120)
+  assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
+  assert.match(
+    await app.evaluate(() => globalThis.glideTest.detail),
+    /Stroke \+ .*500 ms every 6 s/,
+  )
+  await app.evaluate(() => {
+    globalThis.glideTest.accept = true
+  })
+  await button('High').click()
+  await remote.getByText(/500 ms every 6 s/).waitFor()
+  await snap('glide-remote')
+  await remote.getByText('Stroke + open').waitFor({ timeout: 8500 })
+  await remote.getByText('Both valves closed').waitFor()
+  const writes = () => app.evaluate(() => globalThis.glideTest.writes)
+  assert.deepEqual((await writes()).slice(-4), [
+    ['valve/stroke-minus', { valveState: true }],
+    ['valve/stroke-minus', { valveState: false }],
+    ['valve/stroke-plus', { valveState: true }],
+    ['valve/stroke-plus', { valveState: false }],
+  ])
+  await plus.focus()
+  await win.keyboard.down('Enter')
+  await remote.getByText('Stroke + open').waitFor()
+  assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
+  await win.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await win.keyboard.up('Enter')
+  await remote.getByText('Both valves closed').waitFor()
+  await click('Dashboard')
+  await win.locator('.hero .stats').filter({ hasText: '30% speed' }).waitFor()
+  await click('Manual Drive')
+  await size(940, 690)
+  await snap('glide-small')
+  assert.ok(
+    await win.evaluate(
+      () =>
+        document.querySelector('main').scrollWidth <=
+        document.querySelector('main').clientWidth + 2,
+    ),
+  )
+  await win.keyboard.press('Escape')
+  await button('Start device').waitFor()
+  assert.equal((await writes()).at(-1)[0], 'target-speed/stop')
+  await click('Settings')
+  await click('Disconnect')
+  await click('Autoblow AI Ultra')
+  await click('Dashboard')
+  await size(1360, 910)
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: VacuGlide remote, native API mock, direction, manual release, automation, focus loss, speed and stop',
+  )
+}
+
+async function vocabulary() {
+  const prompt = win.getByLabel('Quick prompt', { exact: true })
+  const guide = win.getByRole('dialog', { name: 'What can I type?' })
+  const settings = win.locator('.ultra-interpretation')
+  await click('Settings')
+  await win.getByRole('slider', { name: 'Speed limit' }).fill('100')
+  await win.getByRole('slider', { name: 'Travel minimum' }).fill('0')
+  await win.getByRole('slider', { name: 'Travel maximum' }).fill('100')
+  await click('Generator')
+  await prompt.fill('5 minute edging routine, no breaks, min speed 50%')
+  await click('Generate')
+  assert.match(await settings.innerText(), /8 phases · Edging · No breaks/)
+  assert.match(await settings.innerText(), /Speed targets · 50–100%/)
+  await snap('vocabulary-example')
+  await click('Open in studio')
+  for (let i = 1; i <= 8; i++)
+    assert.equal(
+      await win.getByLabel('Pattern ' + i, { exact: true }).inputValue(),
+      i % 2 ? 'Rise' : 'Fall',
+    )
+  await click('Generator')
+  await click('Clear prompt')
+  await click('What can I type?')
+  await click('Patterns')
+  await guide.locator('summary').first().click()
+  await snap('vocabulary-patterns')
+  await guide.getByLabel('Search prompt guide').fill('build and back off')
+  await guide.getByRole('button', { name: 'Use example' }).first().click()
+  assert.equal(await prompt.inputValue(), 'edging')
+  await click('What can I type?')
+  await click('Pace')
+  await snap('vocabulary-pace')
+  await guide
+    .locator('.guide-entry')
+    .filter({ hasText: '35% of your speed limit' })
+    .getByRole('button', { name: 'Add phrase' })
+    .click()
+  assert.equal(await prompt.inputValue(), 'edging, slow')
+  await click('Generate')
+  assert.match(await settings.innerText(), /35% of your speed limit/)
+  await prompt.fill('5 minutes, double pulse, shorter recoveries, no breaks')
+  await click('What can I type?')
+  await guide.getByLabel('Search prompt guide').fill('finish strong')
+  await guide.getByRole('button', { name: 'Add phrase' }).first().click()
+  assert.match(await prompt.inputValue(), /, finisher$/)
+  await click('Generate')
+  assert.match(await settings.innerText(), /Heartbeat · No breaks/)
+  assert.match(await settings.innerText(), /Finisher · Last 30 s at 100% speed · 0–100% travel/)
+  await snap('vocabulary-combined')
+  await click('Open in studio')
+  assert.equal(await win.getByLabel('Pattern 1', { exact: true }).inputValue(), 'Heartbeat')
+  assert.equal(await win.getByLabel('Phase 9', { exact: true }).inputValue(), 'Finisher')
+  assert.equal(await win.getByLabel('Duration 9', { exact: true }).inputValue(), '30')
+  const remove = win.getByRole('button', { name: 'Remove countdown from phase 1', exact: true })
+  await remove.click()
+  assert.equal(await remove.count(), 0)
+  assert.equal(
+    await win.getByRole('button', { name: 'Remove countdown from phase 2', exact: true }).count(),
+    1,
+  )
+  await click('Generator')
+  await prompt.fill('edging, never exceed 18 mm')
+  await click('Generate')
+  assert.ok(await win.getByRole('button', { name: 'Open in studio', exact: true }).isDisabled())
+  await click('Browse phrases')
+  await guide.getByLabel('Close').click()
+  assert.equal(await prompt.inputValue(), 'edging, never exceed 18 mm')
+  await click('Settings')
+  await click('VacuGlide 2')
+  await click('Generator')
+  await size(940, 690)
+  await prompt.fill('Give me a slow five-minute roller coaster workout with no pauses')
+  await click('Generate')
+  assert.match(await win.locator('.glide-interpretation').innerText(), /Pyramid/)
+  assert.match(await win.locator('.glide-interpretation').innerText(), /Both valves stay closed/)
+  await click('What can I type?')
+  await click('Patterns')
+  await snap('vocabulary-glide')
+  assert.ok(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: exact 5 min request, generated Studio phases, vocabulary search and append, unresolved units, motor-only Glide',
+  )
+}
+
+async function promptGuide() {
+  const field = win.getByLabel('Quick prompt', { exact: true })
+  const guide = win.getByRole('dialog', { name: 'What can I type?' })
+  const open = win.getByRole('button', { name: 'Open in studio', exact: true })
+  const search = guide.getByLabel('Search prompt guide')
+  await click('Generator')
+  await click('What can I type?')
+  assert.match(await guide.innerText(), /Autoblow AI Ultra/)
+  assert.doesNotMatch(await guide.innerText(), /suction|stroke plus|valves/i)
+  await snap('ultra-guide')
+  await click('Travel')
+  await snap('ultra-guide-travel')
+  await search.fill('alternate low')
+  await guide.locator('.guide-entry').first().getByRole('button').click()
+  assert.match(await field.inputValue(), /alternate low and high/)
+  assert.ok(await open.isDisabled())
+  const text = await field.inputValue()
+  await click('What can I type?')
+  await search.fill('unknownplaceholder')
+  await guide.getByText('Show all').click()
+  await guide.getByLabel('Close').click()
+  assert.equal(await field.inputValue(), text)
+  await click('Generate')
+  assert.ok(await open.isEnabled())
+  await click('Generate variation')
+  await snap('ultra-generator')
+  await open.click()
+  assert.equal(await win.locator('.travel-cell').count(), 6)
+  assert.equal(await win.locator('.stroke-lane').count(), 0)
+  const position = win.getByLabel('Session position')
+  await win.locator('.phase-band button').nth(1).click()
+  assert.equal(await win.locator('.phase-edit[aria-current=step] b').innerText(), '02')
+  assert.match(await win.locator('.ultra-position').innerText(), /Travel 50–85%/)
+  assert.equal(await win.getByLabel('Travel start 2').inputValue(), '50')
+  await position.fill(String(Number(await position.inputValue()) + 17000))
+  await position.blur()
+  await snap('ultra-travel')
+  await size(940, 690)
+  await snap('ultra-travel-small')
+  assert.ok(
+    await win.evaluate(
+      () =>
+        document.querySelector('main').scrollWidth <=
+        document.querySelector('main').clientWidth + 2,
+    ),
+  )
+  await win.getByLabel('Travel 2').selectOption('middle')
+  assert.equal(await win.getByLabel('Travel start 2').inputValue(), '32')
+  await click('Generator')
+  await click('Timed holds')
+  await click('Generate')
+  assert.match(await win.locator('.ultra-interpretation').innerText(), /6 moves \+ 2 holds/)
+  await open.click()
+  assert.equal(await win.locator('.travel-hold').count(), 2)
+  assert.equal(await win.getByLabel('Duration 3').inputValue(), '10')
+  await win.locator('.phase-band button').nth(2).click()
+  assert.match(
+    await win.locator('.phase-edit[aria-current=step]').innerText(),
+    /Hold the last position for 10 s/,
+  )
+  await click('Generator')
+  await field.fill('speed 60%, travel 25–70%')
+  await click('Generate')
+  assert.ok(await open.isDisabled())
+  await field.fill('speed 25%, travel 5–70%')
+  await click('Generate')
+  assert.match(await win.locator('.motor-generator [role=alert]').innerText(), /outside your/)
+  await click('Settings')
+  await click('VacuGlide 2')
+  await click('Generator')
+  await click('What can I type?')
+  assert.match(await guide.innerText(), /VacuGlide 2/)
+  assert.doesNotMatch(await guide.innerText(), /travel/i)
+  await snap('glide-guide-small')
+  await search.fill('suction')
+  await size(1360, 910)
+  await snap('glide-guide')
+  await guide
+    .locator('.guide-entry')
+    .filter({ hasText: 'Max suction' })
+    .first()
+    .getByRole('button')
+    .click()
+  assert.equal(await field.inputValue(), 'Max suction')
+  await click('Generate')
+  assert.match(await win.locator('.glide-interpretation').innerText(), /Stroke − ×5/)
+  await click('Settings')
+  await click('VacuPump')
+  await click('Generator')
+  assert.equal(await win.locator('.prompt-help:visible').count(), 0)
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: guide filtering, insertion, cancel, Ultra generator and travel timeline, holds, limits and Glide examples',
+  )
+}
+
+async function timeline() {
+  const field = (name) => win.getByLabel(name, { exact: true })
+  const cursor = field('Session position')
+  const current = win.locator('.phase-edit[aria-current=step]')
+  const nth = (n) => win.locator('.phase-band button').nth(n - 1)
+  await click('Settings')
+  await click('VacuGlide 2')
+  await win.getByRole('slider', { name: 'Speed limit' }).fill('100')
+  await click('Generator')
+  await field('Quick prompt').fill(
+    '5 minutes, smooth, alternate max suction and a couple of stroke+ (no more than 3), speed 50–100%',
+  )
+  await click('Generate')
+  await click('Open in studio')
+  await field('Duration 6').fill('25')
+  const before = await win
+    .locator('[aria-label^="Duration "]')
+    .evaluateAll((nodes) => nodes.map((n) => Number(n.value)))
+  const start = before.slice(0, 5).reduce((a, b) => a + b, 0) * 1000
+  await field('Duration 13').fill(String(before[12] + 300 - before.reduce((a, b) => a + b, 0)))
+  await win.locator('main').evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await nth(6).click()
+  assert.equal(await cursor.inputValue(), String(start))
+  assert.equal(await current.locator('b').innerText(), '06')
+  assert.equal(await win.locator('.stroke-lane.minus i').count(), 35)
+  assert.equal(await win.locator('.stroke-lane.plus i').count(), 12)
+  assert.match(await current.innerText(), /immediately and again at 3\.3 s for 0\.3 s each/)
+  assert.match(await current.innerText(), /last 21.4 s/)
+  const status = win.locator('.planned-valve')
+  assert.match(await status.innerText(), /Open · pulse 1 of 2/)
+  await cursor.fill(String(start + 300))
+  assert.match(await status.innerText(), /pulse 2 of 2 in 3 s/)
+  await cursor.fill(String(start + 3400))
+  assert.match(await status.innerText(), /Open · pulse 2 of 2/)
+  await cursor.blur()
+  await snap('studio-timeline')
+  await size(940, 690)
+  await snap('studio-timeline-small')
+  assert.ok(
+    await current.evaluate((row) => {
+      const r = row.getBoundingClientRect()
+      return (
+        r.top > document.querySelector('.phase-edit.labels').getBoundingClientRect().bottom &&
+        r.bottom <= window.innerHeight
+      )
+    }),
+  )
+  assert.ok(
+    await win.evaluate(
+      () =>
+        document.querySelector('main').scrollWidth <=
+        document.querySelector('main').clientWidth + 2,
+    ),
+  )
+  await win.locator('.phase-window').evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  await snap('studio-timing-small')
+  await size(1360, 910)
+  await cursor.fill(String(start + 3600))
+  assert.match(await status.innerText(), /2 pulses complete/)
+  await field('Pulse limit 6').fill('3')
+  assert.equal(await cursor.inputValue(), String(start + 3600))
+  assert.match(await current.innerText(), /0, 3.3 and 6.6 s/)
+  await field('Pulse limit 6').fill('')
+  assert.match(await current.innerText(), /every 3.3 s/)
+  await win
+    .getByText(/exceeds the prompt limit/)
+    .first()
+    .waitFor()
+  await field('Pulse limit 6').fill('2')
+  await cursor.fill(String(start + 24950))
+  assert.equal(await current.locator('b').innerText(), '06')
+  await click('Resume')
+  await current.locator('b').getByText('07', { exact: true }).waitFor()
+  await click('Pause')
+  await cursor.fill('0')
+  assert.equal(await current.locator('b').innerText(), '01')
+  const list = win.locator('.phase-window')
+  const follow = win.getByRole('switch', { name: 'Follow phase' })
+  await follow.click()
+  const top = await list.evaluate((el) => el.scrollTop)
+  await nth(12).click()
+  assert.equal(await current.locator('b').innerText(), '12')
+  assert.equal(await list.evaluate((el) => el.scrollTop), top)
+  await follow.click()
+  assert.ok((await list.evaluate((el) => el.scrollTop)) > top)
+  await cursor.fill('300000')
+  assert.equal(await current.locator('b').innerText(), '13')
+  assert.match(await status.innerText(), /End of session/)
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: aligned Stroke lanes, count and gap, phase selection, scrub, follow, playback boundary and short window',
+  )
+}
+
+async function sweep() {
+  const byLabel = (name) => win.getByLabel(name, { exact: true })
+  const select = async (model) => {
+    await click('Settings')
+    await click(model)
+  }
+  const screenshots = async (name, small = false) => {
+    await snap(name)
+    if (name.includes('studio')) {
+      await win.locator('.phase-table').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await snap(name + '-controls')
+      await win.locator('main').evaluate((el) => {
+        el.scrollTop = 0
+      })
+    }
+    const spill = await win.evaluate(
+      () => document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth,
+    )
+    assert.ok(spill < 3, name + ' overflows by ' + spill)
+    if (small) {
+      await size(940, 690)
+      await screenshots(name + '-small')
+      await size(1360, 910)
+    }
+  }
+  await click('Session studio')
+  await byLabel('Travel 1').selectOption('custom')
+  await byLabel('Travel start 1').fill('22')
+  await byLabel('Travel end 1').fill('68')
+  await byLabel('Speed 1').fill('25')
+  assert.equal(await byLabel('Valve 1').count(), 0)
+  await byLabel('Session title').fill('Ultra travel')
+  await click('Save to library')
+  await win.locator('.toast').click()
+  await screenshots('ultra-studio', true)
+  await select('VacuGlide 2')
+  await click('Session studio')
+  assert.equal(await byLabel('Travel 1').count(), 0)
+  assert.equal(await byLabel('Valve 1').inputValue(), 'minus')
+  assert.equal(await byLabel('Valve 2').inputValue(), 'plus')
+  await snap('glide-starter')
+  await win.locator('.phase-table').evaluate((el) => {
+    el.scrollIntoView({ block: 'start' })
+    el.closest('main').scrollBy(0, -180)
+  })
+  await snap('glide-starter-controls')
+  await byLabel('Session title').fill('Glide timing')
+  await byLabel('Speed 1').fill('24')
+  await byLabel('Valve 1').selectOption('minus')
+  await byLabel('Valve open 1').fill('350')
+  await byLabel('Valve closed 1').fill('7')
+  await byLabel('Valve 2').selectOption('plus')
+  await byLabel('Valve delay 2').fill('5')
+  await byLabel('Valve open 2').fill('250')
+  assert.ok(await byLabel('Valve 3').isDisabled())
+  assert.equal(await win.locator('.phase-edit [aria-label^="Intensity"]').count(), 0)
+  await click('Save to library')
+  await win.locator('.toast').click()
+  await screenshots('glide-studio', true)
+  await click('Play session')
+  await win.getByRole('button', { name: 'Pause', exact: true }).waitFor()
+  assert.ok(await byLabel('Valve 1').isDisabled())
+  await click('Dashboard')
+  await win.locator('.hero-session-stats').filter({ hasText: 'Stroke −' }).waitFor()
+  await win.keyboard.press('Escape')
+  await select('VacuPump')
+  await click('Generator')
+  await win.getByRole('slider', { name: 'Vacuum limit' }).fill('3')
+  await win.getByRole('slider', { name: 'Cycles' }).fill('3')
+  await screenshots('pump-builder')
+  await click('Open in studio')
+  assert.equal(await win.locator('.phase-edit:not(.labels)').count(), 6)
+  assert.equal(await byLabel('Speed 1').count(), 0)
+  await screenshots('pump-studio', true)
+  await byLabel('Session title').fill('Test intervals')
+  await click('Save to library')
+  const devices = [
+    ['Autoblow AI Ultra', 'Ultra travel'],
+    ['VacuGlide 2', 'Glide timing'],
+    ['VacuPump', 'Test intervals'],
+  ]
+  for (const [name, title] of devices) {
+    await select(name)
+    await click('Session studio')
+    assert.equal(await byLabel('Session title').inputValue(), title)
+    await click('Library')
+    await click('Saved')
+    const saved = await win.locator('.cover strong').allTextContents()
+    assert.deepEqual(saved, [title])
+    for (const mode of [
+      'Dashboard',
+      'Manual Drive',
+      'Session studio',
+      'Generator',
+      'Media center',
+      'Library',
+      'Settings',
+    ]) {
+      await click(mode)
+      await win.locator('header h1').getByText(mode, { exact: true }).waitFor()
+      assert.ok(
+        await win
+          .locator('.device-card')
+          .innerText()
+          .then((t) => t.includes(name)),
+      )
+      const content = await win.locator('.content').innerText()
+      if (name === 'VacuPump')
+        assert.doesNotMatch(content, /Travel range|Motor speed|Stroke −|funscript/i)
+      if (name === 'VacuGlide 2') assert.doesNotMatch(content, /Travel range|inHg|hold target/i)
+      if (name === 'Autoblow AI Ultra') assert.doesNotMatch(content, /Stroke −|inHg|vacuum limit/i)
+      if (mode === 'Media center' || mode === 'Dashboard')
+        await screenshots('sweep-' + name.split(' ')[0] + '-' + mode.split(' ')[0])
+    }
+  }
+  await select('VacuGlide 2')
+  await win.getByRole('slider', { name: 'Speed limit' }).fill('31')
+  await click('Generator')
+  assert.equal(await byLabel('Draft valve').inputValue(), 'alternating')
+  if (await win.locator('.toast').isVisible()) await win.locator('.toast').click()
+  await snap('glide-generator')
+  const prompt = byLabel('Quick prompt')
+  const open = win.getByRole('button', { name: 'Open in studio', exact: true })
+  await click('Max suction')
+  assert.equal(await prompt.inputValue(), 'Max suction')
+  await click('Generate')
+  assert.match(await win.locator('.glide-interpretation').innerText(), /65% of your 31%/)
+  await click('Max speed')
+  await click('Generate')
+  assert.match(await win.locator('.glide-interpretation').innerText(), /Speed 31%/)
+  await prompt.fill(
+    '5 minutes alternating from full minus suction to a couple of stroke+  (no more than 3) because it will slide off. Min speed 50%, high speed 100%. Tantilzing',
+  )
+  await click('Generate')
+  assert.match(await win.locator('.glide-interpretation').innerText(), /Stroke \+ ≤ 3 in a row/)
+  assert.match(await win.locator('.motor-generator [role=alert]').innerText(), /31% limit/)
+  assert.ok(await open.isDisabled())
+  await prompt.fill(
+    '5 min, smooth, alternate max suction and Stroke + ×2 (no more than 3), 20–31% speed',
+  )
+  await click('Generate')
+  assert.ok(await open.isEnabled())
+  await snap('glide-prompt')
+  await click('Open in studio')
+  assert.equal(await byLabel('Valve 1').inputValue(), 'minus')
+  assert.equal(await byLabel('Valve 2').inputValue(), 'plus')
+  assert.equal(await byLabel('Speed 1').inputValue(), '31')
+  assert.match(await win.locator('.glide-limits').innerText(), /Stroke \+ ≤ 3 in a row/)
+  await click('Generator')
+  await prompt.fill('3 min, stroke+ x4, no more than 3')
+  assert.ok(await open.isDisabled())
+  await click('Generate')
+  assert.ok(await open.isDisabled())
+  assert.match(await win.locator('.motor-generator [role=alert]').innerText(), /conflicts/)
+  await click('Clear prompt')
+  await byLabel('Draft valve').selectOption('closed')
+  await click('Open in studio')
+  await click('Make Glide copy')
+  await click('Create editable copy')
+  assert.equal(await byLabel('Valve 1').inputValue(), 'minus')
+  await click('Generator')
+  await byLabel('Draft valve').selectOption('plus')
+  await byLabel('Draft valve interval').selectOption('10')
+  await click('Open in studio')
+  assert.equal(await byLabel('Valve 1').inputValue(), 'plus')
+  assert.equal(await byLabel('Valve closed 1').inputValue(), '10')
+  await select('Autoblow AI Ultra')
+  assert.equal(await win.getByRole('slider', { name: 'Speed limit' }).inputValue(), '40')
+  await click('Generator')
+  await byLabel('Travel region').selectOption('low')
+  await click('Open in studio')
+  assert.equal(await byLabel('Travel end 1').inputValue(), '50')
+  await click('Dashboard')
+  await win.locator('details.session-options summary').click()
+  await win.getByTitle('Reset controls').click()
+  await select('VacuPump')
+  assert.equal(await win.getByRole('slider', { name: 'Vacuum limit' }).inputValue(), '3')
+  await select('VacuGlide 2')
+  assert.equal(await win.getByRole('slider', { name: 'Speed limit' }).inputValue(), '31')
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: seven modes across three models, project filtering, per-device drafts, valve timing and pump interval builder',
+  )
+}
+async function tokenScreen() {
+  const mock = () =>
+    app.evaluate(() => {
+      globalThis.mockConnections = []
+      globalThis.fetch = async (url, opts) => {
+        const path = new URL(url).pathname
+        if (path === '/events/stream') return new Response(new ReadableStream())
+        const key = opts.headers['x-device-token']
+        if (key === 'test-expired') return new Response('{}', { status: 401 })
+        if (!['test-first', 'test-next', 'test-once'].includes(key))
+          throw Error('Unexpected test credential')
+        const info = {
+          connected: true,
+          deviceType: 'autoblow-ultra',
+          firmwareVersion: 'mock',
+          cluster: 'us-east-1.autoblowapi.com',
+        }
+        if (path.endsWith('/connected')) globalThis.mockConnections.push(key)
+        return Response.json(
+          path.endsWith('/state') ? { operationalMode: 'ONLINE_CONNECTED' } : info,
+        )
+      }
+    })
+  let savedButton = win.getByRole('button', { name: 'Connect with saved token' })
+  let input = win.getByLabel('Device token', { exact: true })
+  const status = async (name, value) =>
+    assert.equal(await win.locator('#token-status-' + name).innerText(), value)
+  const off = () => win.getByRole('button', { name: 'Disconnect', exact: true }).waitFor()
+  await mock()
+  await click('Settings')
+  await status('ultra', 'No saved token')
+  await snap('connection-new')
+  await input.fill('test-first')
+  await win.getByRole('switch', { name: 'Remember token' }).click()
+  await click('Connect')
+  await off()
+  await status('ultra', 'Token saved')
+  await click('Disconnect')
+  await savedButton.waitFor()
+  await app.close()
+  app = undefined
+  await launch()
+  savedButton = win.getByRole('button', { name: 'Connect with saved token' })
+  input = win.getByLabel('Device token', { exact: true })
+  await mock()
+  await click('Settings')
+  await snap('connection-saved')
+  await status('ultra', 'Token saved')
+  await status('glide', 'No saved token')
+  assert.equal(await input.count(), 0)
+  assert.equal(await win.getByRole('switch', { name: 'Remember token' }).count(), 0)
+  await size(940, 690)
+  await snap('connection-small')
+  await click('Use another token')
+  await input.fill('test-next')
+  await click('VacuGlide 2')
+  assert.equal(await input.inputValue(), '')
+  await status('ultra', 'Token saved')
+  await click('Autoblow AI Ultra')
+  await click('Use another token')
+  assert.equal(await input.inputValue(), '')
+  await input.fill('test-expired')
+  await win.getByRole('switch', { name: 'Replace saved token' }).click()
+  await click('Connect & replace')
+  await win.getByText('Token rejected.', { exact: true }).waitFor()
+  await click('Cancel')
+  await savedButton.click()
+  await off()
+  await click('Disconnect')
+  await click('Use another token')
+  await input.fill('test-once')
+  await click('Connect once')
+  await off()
+  await win.getByText('Using a one-time token', { exact: true }).waitFor()
+  await click('Disconnect')
+  await savedButton.click()
+  await off()
+  await click('Disconnect')
+  await click('Use another token')
+  await win.getByRole('switch', { name: 'Replace saved token' }).click()
+  await snap('connection-replace')
+  await input.fill('test-next')
+  await click('Connect & replace')
+  await off()
+  await click('Disconnect')
+  await savedButton.click()
+  await off()
+  assert.deepEqual(await app.evaluate(() => globalThis.mockConnections), [
+    'test-first',
+    'test-once',
+    'test-first',
+    'test-next',
+    'test-next',
+  ])
+  await snap('connection-live')
+  await click('Forget token')
+  await click('Cancel')
+  await status('ultra', 'Token saved')
+  await click('Forget token')
+  await click('Remove saved token')
+  await win.getByText('Using a one-time token', { exact: true }).waitFor()
+  await click('Disconnect')
+  await input.waitFor()
+  await status('ultra', 'No saved token')
+  assert.deepEqual(await win.evaluate(async () => (await window.pulse.load()).remembered), [])
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: first save, restart, per-model status, credential isolation, failed replacement, one-time connection, replacement and removal',
+  )
+}
+async function mockUltra() {
+  await app.evaluate(({ dialog }) => {
+    const state = { operationalMode: 'ONLINE_CONNECTED', motorTemperature: 30 }
+    const info = {
+      deviceType: 'autoblow-ultra',
+      firmwareVersion: '1.11',
+      firmwareStatus: 'UP_TO_DATE',
+    }
+    globalThis.probe = { calls: [], allow: false, dialogs: [] }
+    dialog.showMessageBox = async (_, details) => {
+      globalThis.probe.dialogs.push(details.detail)
+      return { response: globalThis.probe.allow ? 1 : 0 }
+    }
+    globalThis.fetch = async (url, options) => {
+      const endpoint = new URL(url).pathname.split('/').pop()
+      globalThis.probe.calls.push(endpoint)
+      if (endpoint === 'stream')
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              globalThis.pressUltra = () =>
+                controller.enqueue(
+                  new TextEncoder().encode('event: pause-button-pressed\r\ndata: {}\r\n\r\n'),
+                )
+              options.signal.addEventListener('abort', () => controller.close())
+            },
+          }),
+        )
+      if (options.headers['x-device-token'] !== 'test-no-real-token')
+        throw Error('Credential mismatch')
+      if (endpoint === 'connected')
+        return Response.json({ ...info, connected: true, cluster: 'us-east-1.autoblowapi.com' })
+      if (endpoint === 'info') return Response.json(info)
+      if (endpoint === 'upload-funscript') {
+        globalThis.probe.upload = JSON.parse(await options.body.get('file').text()).actions.slice(
+          0,
+          5,
+        )
+        state.operationalMode = 'SYNC_SCRIPT_PAUSED'
+        state.syncScriptToken = 'fake'
+      }
+      if (endpoint === 'start') {
+        state.operationalMode = 'SYNC_SCRIPT_PLAYING'
+        globalThis.probe.lastTime = JSON.parse(options.body).startTimeMs
+      }
+      if (endpoint === 'oscillate') {
+        const { speed, minY, maxY } = JSON.parse(options.body)
+        Object.assign(state, {
+          operationalMode: 'OSCILLATOR_PLAYING',
+          oscillatorLowPoint: minY,
+          oscillatorHighPoint: maxY,
+          oscillatorTargetSpeed: speed,
+        })
+      }
+      if (endpoint === 'stop') state.operationalMode = 'SYNC_SCRIPT_PAUSED'
+      return Response.json(state)
+    }
+  })
+}
+async function liveChecks() {
+  const status = async () =>
+    app.evaluate(() => ({
+      starts: globalThis.probe.calls.filter((x) => x === 'start').length,
+      uploads: globalThis.probe.calls.filter((x) => x === 'upload-funscript').length,
+      at: globalThis.probe.lastTime,
+      prompts: globalThis.probe.dialogs.length,
+      detail: globalThis.probe.dialogs.at(-1),
+    }))
+  const press = () => app.evaluate(() => globalThis.pressUltra())
+  const answer = (allowed) =>
+    app.evaluate((_, v) => {
+      globalThis.probe.allow = v
+    }, allowed)
+  const wait = async (name) => win.getByRole('button', { name, exact: true }).first().waitFor()
+  const toggle = win.getByRole('switch', { name: 'Confirm every live start' })
+  const stop = async () => {
+    await win.keyboard.press('Escape')
+    await wait('Start device')
+    await win.waitForTimeout(90)
+  }
+  await mockUltra()
+  await click('Settings')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  await win.getByLabel('Device token').fill('test-no-real-token')
+  await win.getByRole('switch', { name: 'Remember token' }).click()
+  await click('Connect')
+  await wait('Disconnect')
+  await win.getByText(/Autoblow stores uploaded scripts for 9 days/).waitFor()
+  await click('Dashboard')
+  await press()
+  await win.waitForTimeout(100)
+  assert.equal((await status()).prompts, 0)
+  await click('Start device')
+  await win.getByText('Start cancelled.', { exact: true }).waitFor()
+  assert.equal((await status()).starts, 0)
+  assert.equal((await status()).prompts, 1)
+  assert.doesNotMatch((await status()).detail, /9 days/)
+  await answer(true)
+  await click('Start device')
+  await wait('Pause')
+  assert.equal((await status()).prompts, 2)
+  await answer(false)
+  await win.waitForTimeout(430)
+  await press()
+  await wait('Start device')
+  await win.waitForTimeout(410)
+  await press()
+  await wait('Pause')
+  assert.equal((await status()).starts, 2)
+  assert.equal((await status()).prompts, 2)
+  assert.equal((await status()).uploads, 1)
+  assert.ok((await status()).at >= 350)
+  await click('Pause')
+  await wait('Start device')
+  await win.waitForTimeout(410)
+  await press()
+  await wait('Pause')
+  assert.equal((await status()).prompts, 2)
+  await stop()
+  await win.waitForTimeout(390)
+  await press()
+  await win.waitForTimeout(90)
+  assert.equal((await status()).starts, 3)
+  await click('Start device')
+  await wait('Pause')
+  await stop()
+  assert.equal((await status()).prompts, 2)
+  await click('Settings')
+  await win.getByRole('slider', { name: 'Speed limit' }).fill('45')
+  await click('Dashboard')
+  await click('Start device')
+  await win.getByText('Start cancelled.', { exact: true }).waitFor()
+  assert.equal((await status()).prompts, 3)
+  await answer(true)
+  await click('Start device')
+  await wait('Pause')
+  await stop()
+  assert.equal((await status()).prompts, 4)
+  await click('Settings')
+  await click('Disconnect')
+  await click('Connect with saved token')
+  await wait('Disconnect')
+  assert.equal(await win.getByText(/Autoblow stores uploaded scripts for 9 days/).count(), 0)
+  await click('Dashboard')
+  await click('Start device')
+  await wait('Pause')
+  assert.equal((await status()).prompts, 5)
+  await stop()
+  const video = path.join(out, 'clip.webm')
+  if (fs.existsSync(video)) {
+    await click('Media center')
+    await win.getByLabel('Load local videos').setInputFiles(video)
+    await win.getByLabel('Pair script file').setInputFiles({
+      name: 'test.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('0,0\n1000,75\n3000,0\n'),
+    })
+    await wait('Start device')
+    await click('Start device')
+    await wait('Pause')
+    assert.equal((await status()).prompts, 6)
+    await win.waitForFunction(() => document.querySelector('video').currentTime > 0.15, undefined, {
+      polling: 10,
+    })
+    await press()
+    await wait('Start device')
+    const at = await win.locator('video').evaluate((v) => v.currentTime)
+    assert.ok(await win.locator('video').evaluate((v) => v.paused))
+    await win.waitForTimeout(420)
+    await press()
+    await wait('Pause')
+    assert.equal((await status()).prompts, 6)
+    assert.ok(Math.abs((await status()).at - at * 1000) < 80)
+    assert.ok(!(await win.locator('video').evaluate((v) => v.paused)))
+    await stop()
+  }
+  await click('Settings')
+  await toggle.click()
+  await win.waitForFunction(
+    async () => (await window.pulse.load()).data.confirmEveryStart === true,
+    undefined,
+    { polling: 25 },
+  )
+  await click('Dashboard')
+  const initial = (await status()).prompts
+  await click('Start device')
+  await wait('Pause')
+  await click('Pause')
+  await wait('Start device')
+  await win.waitForTimeout(120)
+  await click('Start device')
+  await wait('Pause')
+  assert.equal((await status()).prompts, initial + 2)
+  await stop()
+  await click('Settings')
+  await click('Disconnect')
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: first start, cancellation, limit changes, reconnect, strict mode, pause and resume from Ultra, idle and Stop guards' +
+      (fs.existsSync(video) ? ', synchronized video' : ''),
+  )
+}
+
+async function pairChecks() {
+  const button = (name) => win.getByRole('button', { name, exact: true }).first()
+  const tap = async (name) =>
+    button(name).evaluate((el) => {
+      if (el.disabled) throw Error('Disabled ' + el.innerText)
+      el.click()
+    })
+  const header = win.locator('header')
+  const menu = header.locator('.badge')
+  const end = header.locator('.stop')
+  assert.match(await end.getAttribute('class'), /quiet/)
+  await menu.click()
+  assert.equal(await header.locator('.menu-device').count(), 3)
+  await snap('pair-menu')
+  await tap('Manage connections')
+  await win.locator('.connection-panel').waitFor()
+  assert.equal(await win.locator('aside').getByText('Paired Mode', { exact: true }).count(), 0)
+  await snap('pair-choice')
+  await tap('Pair two devices')
+  await snap('pair-settings')
+  assert.equal(await win.locator('.pair-entry input').count(), 2)
+  await tap('Try in simulation')
+  await win.locator('.paired-mode').waitFor()
+  assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
+  await snap('pair-start')
+  await tap('Timing preview')
+  await win.getByText(/no closure gap/).waitFor()
+  await snap('pair-lab')
+  await tap('Wide travel')
+  await win.getByText(/fit the nominal/).waitFor()
+  await win.locator('.pair-tabs').getByRole('button', { name: 'Paired controls' }).click()
+  await tap('Simulate both')
+  await button('Stop both').waitFor()
+  assert.doesNotMatch(await end.getAttribute('class'), /quiet/)
+  await tap('Dashboard')
+  await win.locator('.pair-overview').waitFor()
+  await tap('Open Manual Drive')
+  await win.keyboard.press('Escape')
+  await button('Simulate both').waitFor()
+  await size(940, 690)
+  await snap('pair-small')
+  assert.ok(await win.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await tap('Settings')
+  await win.locator('.pair-setup').waitFor()
+  await snap('pair-setup-small')
+  await app.evaluate(({ dialog }) => {
+    const test = (globalThis.dualTest = {
+      writes: [],
+      dialogs: 0,
+      accept: false,
+      events: {},
+      states: {
+        ultra: { operationalMode: 'ONLINE_CONNECTED' },
+        glide: {
+          operationalMode: 'ONLINE_CONNECTED',
+          strokeMinusValve: false,
+          strokePlusValve: false,
+        },
+      },
+    })
+    dialog.showMessageBox = async (_, details) => {
+      if (!details.detail.includes('keep both power controls'))
+        throw Error('Missing paired safety disclosure')
+      test.dialogs++
+      if (test.cancelWithButton) {
+        test.events.ultra.enqueue(new TextEncoder().encode('event: pause-button-pressed\n\n'))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      return { response: test.accept ? 1 : 0 }
+    }
+    globalThis.fetch = async (url, options) => {
+      const parsed = new URL(url)
+      const token = options.headers['x-device-token'] ?? parsed.searchParams.get('deviceToken')
+      const model = token === 'mock-ultra' ? 'ultra' : token === 'mock-glide' ? 'glide' : ''
+      if (!model) throw Error('Wrong credential')
+      if (parsed.pathname === '/events/stream')
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              test.events[model] = c
+              options.signal.addEventListener('abort', () => c.close())
+            },
+          }),
+        )
+      const [, prefix, ...parts] = parsed.pathname.split('/')
+      if (prefix !== (model === 'ultra' ? 'autoblow' : 'vacuglide'))
+        throw Error('Crossed credential')
+      const route = parts.join('/')
+      if (route === 'info' || route === 'connected')
+        return Response.json({
+          connected: true,
+          deviceType: model === 'ultra' ? 'autoblow-ultra' : 'vacuglide',
+          cluster: 'us-east-1.autoblowapi.com',
+          firmwareVersion: 'mock',
+        })
+      const s = test.states[model]
+      if (options.method === 'PUT') {
+        test.writes.push(route)
+        const v = options.body ? JSON.parse(options.body) : {}
+        if (route === 'oscillate')
+          Object.assign(s, {
+            operationalMode: 'OSCILLATOR_PLAYING',
+            oscillatorTargetSpeed: v.speed,
+            oscillatorLowPoint: v.minY,
+            oscillatorHighPoint: v.maxY,
+          })
+        else if (route === 'target-speed')
+          Object.assign(s, { operationalMode: 'TARGET_SPEED_PLAYING', targetSpeed: v.targetSpeed })
+        else if (route === 'valve/stroke-minus') s.strokeMinusValve = v.valveState
+        else if (route === 'valve/stroke-plus') s.strokePlusValve = v.valveState
+        else if (route.endsWith('/stop'))
+          s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
+        else throw Error('Unexpected command')
+      }
+      return Response.json(s)
+    }
+  })
+  for (const [i, m] of ['ultra', 'glide'].entries())
+    await win
+      .locator('.pair-entry input')
+      .nth(i)
+      .fill('mock-' + m)
+  await tap('Connect pair')
+  await button('Start both').waitFor()
+  assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
+  await button('Start both').click()
+  await win.getByText('Paired start cancelled.', { exact: true }).waitFor()
+  assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), 0)
+  await app.evaluate(() => {
+    globalThis.dualTest.accept = true
+    globalThis.dualTest.cancelWithButton = true
+  })
+  await tap('Start both')
+  await win.waitForTimeout(300)
+  assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), 0)
+  await app.evaluate(() => {
+    globalThis.dualTest.cancelWithButton = false
+  })
+  await tap('Start both')
+  await win.locator('.pair-transport .stop').waitFor()
+  await win.getByRole('slider', { name: 'Ultra speed' }).fill('27')
+  await win.getByRole('slider', { name: 'Glide speed' }).fill('23')
+  await win.waitForTimeout(550)
+  assert.deepEqual(
+    await app.evaluate(() => [
+      globalThis.dualTest.states.ultra.oscillatorTargetSpeed,
+      globalThis.dualTest.states.glide.targetSpeed,
+    ]),
+    [27, 23],
+  )
+  await win.locator('.pair-valves .minus').focus()
+  await win.keyboard.down('Space')
+  await win.getByText('Holding Stroke −', { exact: true }).waitFor()
+  await win.keyboard.up('Space')
+  await win.getByText('Both valves closed', { exact: true }).first().waitFor()
+  await menu.click()
+  assert.equal(await header.getByText('Running', { exact: true }).count(), 2)
+  await snap('pair-running')
+  await menu.click()
+  await app.evaluate(() =>
+    globalThis.dualTest.events.glide.enqueue(
+      new TextEncoder().encode('event: pause-button-pressed\n\n'),
+    ),
+  )
+  await button('Start both').waitFor()
+  const trace = await app.evaluate(() => globalThis.dualTest.writes)
+  assert.ok(trace.includes('oscillate/stop') && trace.includes('target-speed/stop'))
+  assert.equal(trace.filter((x) => x === 'valve/stroke-minus').length, 2)
+  await tap('Start both')
+  await win.locator('.pair-transport .stop').waitFor()
+  await win.keyboard.press('Escape')
+  await button('Start both').waitFor()
+  assert.equal(await app.evaluate(() => globalThis.dualTest.dialogs), 3)
+  await tap('Settings')
+  await tap('Disconnect pair')
+  await button('Pair two devices').waitFor()
+  assert.match(await end.getAttribute('class'), /quiet/)
+  const beforeLink = await app.evaluate(() => globalThis.dualTest.writes.length)
+  await win.getByLabel('Device token', { exact: true }).fill('mock-ultra')
+  await win.getByRole('switch', { name: 'Remember token', exact: true }).click()
+  await tap('Connect')
+  await button('Disconnect').waitFor()
+  await tap('Pair two devices')
+  assert.equal(await win.locator('.pair-entry input').count(), 1)
+  await win.locator('.pair-entry input').fill('mock-glide')
+  await win.getByRole('switch', { name: 'Remember new tokens' }).click()
+  await tap('Connect pair')
+  await button('Start both').waitFor()
+  await tap('Settings')
+  await tap('Disconnect pair')
+  await button('Pair two devices').waitFor()
+  await tap('Pair two devices')
+  assert.equal(await win.locator('.pair-entry input').count(), 0)
+  assert.equal(
+    await win.locator('.pair-credential').getByText('Token saved', { exact: true }).count(),
+    2,
+  )
+  await tap('Connect pair')
+  await button('Start both').waitFor()
+  await tap('Settings')
+  await tap('Disconnect pair')
+  await button('Pair two devices').waitFor()
+  await tap('Manual Drive')
+  await button('Start simulation').waitFor()
+  assert.equal(await win.locator('.paired-mode').count(), 0)
+  assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), beforeLink)
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: device menu, quiet stop, paired preview, simulated and mock live runs, limits, independent edits, valve release and both stops',
+  )
+}
+
 async function run() {
   await launch()
   await size(1360, 910)
   await snap('dashboard')
   console.log('Initial render', await win.title())
+  if (process.argv.includes('--paired')) return pairChecks()
+  if (process.argv.includes('--live')) return liveChecks()
   if (process.argv.includes('--quick')) return
+  if (process.argv.includes('--tokens')) return tokenScreen()
+  if (process.argv.includes('--words')) return vocabulary()
+  if (process.argv.includes('--guide')) return promptGuide()
+  if (process.argv.includes('--timeline')) return timeline()
+  if (process.argv.includes('--sweep')) return sweep()
+  if (process.argv.includes('--glide')) return testGlide()
   await click('Play session')
   await win.waitForTimeout(1200)
   assert.ok((await win.locator('.timebar span').first().innerText()) !== '00:00')
@@ -90,6 +1248,7 @@ async function run() {
   await click('Close')
   await win.getByLabel('Quick prompt').fill('8 min, 5 phases, smooth, 50% with breaks')
   await click('Generate')
+  const generatedTitle = await win.locator('.split h2').last().innerText()
   await snap('generator')
   await click('Open in studio')
   assert.equal(await win.locator('.phase-edit:not(.labels)').count(), 5)
@@ -137,7 +1296,7 @@ async function run() {
   assert.equal(await target.inputValue(), '0')
   await click('Session studio')
   const hold = win.getByLabel('Hold target 2 inHg', { exact: true })
-  assert.equal(Number(await hold.inputValue()), 0.3)
+  assert.equal(Number(await hold.inputValue()), 0.5)
   assert.equal(await win.locator('.pump-measured strong').innerText(), '—')
   await hold.fill('6.5')
   await win.getByText(/exceeds the vacuum limit/).waitFor()
@@ -190,7 +1349,7 @@ async function run() {
   await click('Manual Drive')
   await win.getByRole('switch', { name: 'Run timer' }).click()
   await click('Dashboard')
-  await win.locator('.hero h2').filter({ hasText: 'Afterglow' }).waitFor()
+  await win.locator('.hero h2').filter({ hasText: generatedTitle }).waitFor()
   await click('Media center')
   const clip = path.join(out, 'clip.webm')
   const pairFile = async (name, len) =>
@@ -316,56 +1475,7 @@ async function run() {
   await snap('small')
   await click('Settings')
   // Only this isolated process uses a fake device. Replace transport before entering any token.
-  await app.evaluate(({ dialog }) => {
-    const state = { operationalMode: 'ONLINE_CONNECTED', motorTemperature: 30 }
-    const info = {
-      deviceType: 'autoblow-ultra',
-      firmwareVersion: '1.11',
-      firmwareStatus: 'UP_TO_DATE',
-    }
-    globalThis.probe = { calls: [], allow: false }
-    dialog.showMessageBox = async () => ({ response: globalThis.probe.allow ? 1 : 0 })
-    globalThis.fetch = async (url, options) => {
-      const endpoint = new URL(url).pathname.split('/').pop()
-      globalThis.probe.calls.push(endpoint)
-      if (endpoint === 'stream')
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              options.signal.addEventListener('abort', () => controller.close())
-            },
-          }),
-        )
-      if (options.headers['x-device-token'] !== 'test-no-real-token')
-        throw Error('Credential mismatch')
-      if (endpoint === 'connected')
-        return Response.json({ ...info, connected: true, cluster: 'us-east-1.autoblowapi.com' })
-      if (endpoint === 'info') return Response.json(info)
-      if (endpoint === 'upload-funscript') {
-        globalThis.probe.upload = JSON.parse(await options.body.get('file').text()).actions.slice(
-          0,
-          5,
-        )
-        state.operationalMode = 'SYNC_SCRIPT_PAUSED'
-        state.syncScriptToken = 'fake'
-      }
-      if (endpoint === 'start') {
-        state.operationalMode = 'SYNC_SCRIPT_PLAYING'
-        globalThis.probe.lastTime = JSON.parse(options.body).startTimeMs
-      }
-      if (endpoint === 'oscillate') {
-        const { speed, minY, maxY } = JSON.parse(options.body)
-        Object.assign(state, {
-          operationalMode: 'OSCILLATOR_PLAYING',
-          oscillatorLowPoint: minY,
-          oscillatorHighPoint: maxY,
-          oscillatorTargetSpeed: speed,
-        })
-      }
-      if (endpoint === 'stop') state.operationalMode = 'SYNC_SCRIPT_PAUSED'
-      return Response.json(state)
-    }
-  })
+  await mockUltra()
   await win.getByLabel('Device token').fill('test-no-real-token')
   await win.getByRole('switch', { name: 'Remember token' }).click()
   await click('Connect')
@@ -476,9 +1586,10 @@ async function run() {
   } else await click('End run')
   await click('Settings')
   await click('Disconnect')
-  await click('Connect')
+  await click('Connect with saved token')
   await win.getByRole('button', { name: 'Disconnect' }).waitFor()
   await click('Forget token')
+  await click('Remove saved token')
   await click('Disconnect')
   await click('VacuPump')
   await app.evaluate(({ dialog }) => {
@@ -616,6 +1727,7 @@ async function run() {
   await click('Disconnect')
   await click('Autoblow AI Ultra')
   await click('Dashboard')
+  await testGlide()
   console.log('PASS: pump dial, limit, hold, upload, target vs measured, refresh and stop')
   console.log(
     'PASS: isolated mock transport, native confirmation, encrypted reconnect, stop, forget',

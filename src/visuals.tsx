@@ -1,6 +1,6 @@
-import type { Model } from './engine.ts'
+import type { Model, Point } from './engine.ts'
 import { useEffect, useRef } from 'react'
-import { MAX_VACUUM_KPA, inches, zone } from './pressure.ts'
+import { peakVacuum, inches, zone } from './pressure.ts'
 import { duration, intensity, locate, sample, type Plan } from './engine.ts'
 export const accents = ['#ff675f', '#a692ff', '#f66bba', '#4fd5cd', '#709bff', '#ffae64']
 const palette = [
@@ -117,25 +117,50 @@ export function Ribbon({
   }, [theme, animate, small])
   return <canvas className="ribbon" aria-hidden="true" ref={ref} />
 }
-export function Graph({ plan, at = 0 }: { plan: Plan; at?: number }) {
+export function Graph({
+  plan,
+  at = 0,
+  cap = 100,
+  speedTrack,
+  rateUnit = 6,
+}: {
+  plan: Plan
+  at?: number
+  cap?: number
+  speedTrack?: Point[]
+  rateUnit?: number
+}) {
   const total = duration(plan) || 1
-  const bars = Array.from({ length: 160 }, (_, i) => {
-    const t = (total * i) / 160,
+  const scale = plan.pump ? Math.max(0.01, peakVacuum(plan)) : cap
+  const samples = speedTrack ? 320 : 160
+  const bars = Array.from({ length: samples }, (_, i) => {
+    const t = (total * i) / samples,
       { s, index, start } = locate(plan, t)
-    const amount = plan.points
-      ? sample(plan.points, t).pos
-      : intensity(s, (t - start) / Math.max(1, s.secs * 1000)) *
-        (plan.pump ? 100 / MAX_VACUUM_KPA : 1)
-    const y = Math.max(2, amount * 0.86)
+    const amount = speedTrack
+      ? (sample(speedTrack, t).velocity * 100) / (rateUnit * scale)
+      : plan.points
+        ? sample(plan.points, t).pos
+        : intensity(
+            s,
+            (t - start) / Math.max(1, s.secs * 1000),
+            plan.glideRules?.minSpeed ?? plan.ultraRules?.minSpeed,
+          ) * (plan.pump || s.fixedSpeed ? 100 / scale : 1)
+    const y = Math.min(94, Math.max(2, amount * 0.86))
     return (
       <rect
         key={i}
-        x={i * 5}
-        width="3"
-        rx="1.5"
+        x={(800 * i) / samples}
+        width={480 / samples}
+        rx={240 / samples}
         y={96 - y}
         height={y}
-        fill={plan.pump ? 'var(--zone-' + zone(inches(s.level)) + ')' : accents[index % 6]}
+        fill={
+          s.shape === 'Break'
+            ? '#626675'
+            : plan.pump
+              ? 'var(--zone-' + zone(inches(s.level)) + ')'
+              : accents[index % 6]
+        }
         opacity=".85"
       />
     )
@@ -143,7 +168,9 @@ export function Graph({ plan, at = 0 }: { plan: Plan; at?: number }) {
   return (
     <svg className="graph" viewBox="0 0 800 100" preserveAspectRatio="none">
       {bars}
-      <path d={'M' + (800 * at) / total + ' 0v100'} stroke="white" strokeWidth="2" />
+      {!speedTrack && (
+        <path d={'M' + (800 * at) / total + ' 0v100'} stroke="white" strokeWidth="2" />
+      )}
     </svg>
   )
 }

@@ -9,6 +9,15 @@ import {
   type Limits,
   type Plan,
 } from '../src/engine.ts'
+import {
+  pulses,
+  valves,
+  valveWindows,
+  strokeBudget,
+  type ValveWindow,
+  type Stroke,
+  type Automation,
+} from '../src/glide.ts'
 import { checkLength, compilePlayback } from '../src/sync.ts'
 import { PUMP_POLL_MS, STALE_AFTER_MS, fromInches, pumpSyncIssue } from '../src/pressure.ts'
 const routes = { ultra: 'autoblow', glide: 'vacuglide', pump: 'vacupump' }
@@ -26,7 +35,26 @@ const servers = new Set(
   ].map((n) => n + '.autoblowapi.com'),
 )
 type Notify = (type: string, device: Device, message?: string) => void
+type StrokeHold = {
+  side: Stroke
+  pulse: boolean
+  pending: boolean
+  released: boolean
+  release: () => void
+  renew: () => void
+  closed: Promise<void>
+}
 export class Controller {
+  private hold?: StrokeHold
+  private valveRevision = 0
+  private valveTimer?: ReturnType<typeof setTimeout>
+  private sequence?: {
+    windows: ValveWindow[]
+    offset: number
+    end: number
+    budget: ReturnType<typeof strokeBudget>
+  }
+  private lastBudget?: { planId: string; budget: ReturnType<typeof strokeBudget> }
   model: Model
   private token: string
   private cluster = 'latency.autoblowapi.com'
@@ -37,7 +65,41 @@ export class Controller {
   private polling = false
   private currentKey = ''
   private script = ''
-  private manual?: { limits: Limits; seconds: number; targetKpa?: number }
+  private buttonPaused = false
+  private lastPause = -Infinity
+  private pauseRevision = 0
+  get canResumeFromButton() {
+    return (
+      this.model === 'ultra' &&
+      this.buttonPaused &&
+      this.device.events &&
+      !this.active &&
+      !this.loading &&
+      !this.stopping &&
+      !this.uncertain &&
+      this.device.mode === 'SYNC_SCRIPT_PAUSED'
+    )
+  }
+  get gliding() {
+    return (
+      this.model === 'glide' &&
+      !!this.manual &&
+      this.active &&
+      !this.stopping &&
+      !this.uncertain &&
+      this.device.mode === this.manualMode() &&
+      performance.now() < this.deadline
+    )
+  }
+  groupStop?: (reason: string) => Promise<void>
+  private manual?: {
+    limits: Limits
+    seconds: number
+    targetKpa?: number
+    targetSpeed?: number
+    low?: number
+    high?: number
+  }
   private mediaEnd = 0
   private deadline = 0
   private pendingStart?: Promise<any>
@@ -95,6 +157,8 @@ export class Controller {
       ...this.device,
       mode: state.operationalMode,
       temp: state.motorTemperature,
+      strokePlusValve: this.model === 'glide' ? state.strokePlusValve : undefined,
+      strokeMinusValve: this.model === 'glide' ? state.strokeMinusValve : undefined,
       pressure: Number.isFinite(state.currentVacuumKpa) ? state.currentVacuumKpa : undefined,
       pressureTarget: Number.isFinite(state.targetVacuumKpa) ? state.targetVacuumKpa : undefined,
       pressureAt:
@@ -144,9 +208,55 @@ export class Controller {
       )
     return this.device
   }
+  async pairPreflight() {
+    check(
+      this.model !== 'pump' && !this.active && !this.loading && !this.stopping && !this.uncertain,
+      'Device is busy.',
+    )
+    const revision = this.ticket
+    const state = await this.request('state', undefined, 2000)
+    check(revision === this.ticket, 'Paired start cancelled.')
+    this.read(state)
+    check(this.idle(state.operationalMode), models[this.model] + ' must be idle before starting.')
+    if (this.model === 'glide')
+      check(valves(state) === 'closed', 'Verify both stroke valves are closed.')
+  }
   watch() {
     this.monitor = setInterval(() => void this.poll(), this.model === 'pump' ? PUMP_POLL_MS : 3500)
     if (this.model !== 'pump') void this.events()
+  }
+  private button(lines: string[]) {
+    const events = lines.map((line) => /^event:\s*(\S+)\s*$/.exec(line)?.[1])
+    const pause = events.includes('pause-button-pressed')
+    const stop = events.some(
+      (name) =>
+        name &&
+        ['mode-button-pressed', 'speed-minus-button-pressed', 'speed-down-button-pressed'].includes(
+          name,
+        ),
+    )
+    if (!pause && !stop) return
+    if (this.groupStop) {
+      void this.groupStop('Stopped by device button.').catch(() => {})
+      return
+    }
+    if (stop || this.model !== 'ultra' || this.manual || this.loading) {
+      this.buttonPaused = false
+      ++this.pauseRevision
+      if (this.active || this.loading) void this.stop('Stopped by device button.').catch(() => {})
+      return
+    }
+    // A repeated event during the stop handshake must never restart a run.
+    // Always honor a pause while moving, even just after resuming.
+    const now = performance.now()
+    if (this.active) {
+      this.lastPause = now
+      this.notify('button-pausing', this.device)
+      void this.stop('Paused by device button.', false, true).catch(() => {})
+    } else if (this.canResumeFromButton && now - this.lastPause >= 350) {
+      this.lastPause = now
+      this.notify('button-resume', this.device)
+    }
   }
   private async events() {
     const sub = (this.feed = new AbortController())
@@ -167,19 +277,11 @@ export class Controller {
         buf += decoder.decode(value, { stream: true })
         const lines = buf.split(/\r?\n/)
         buf = lines.pop()!.slice(-2000)
-        if (
-          lines.some((s) =>
-            /^event:\s*(pause-button-pressed|mode-button-pressed|speed-minus-button-pressed|speed-down-button-pressed)\s*$/.test(
-              s,
-            ),
-          ) &&
-          (this.active || this.loading)
-        ) {
-          void this.stop('Stopped by device button.').catch(() => {})
-        }
+        if (!sub.signal.aborted) this.button(lines)
       }
     } catch {
     } finally {
+      this.buttonPaused = false
       this.device.events = false
       if (!sub.signal.aborted) {
         this.notify(
@@ -194,6 +296,7 @@ export class Controller {
   private async poll() {
     if (this.polling || this.loading || this.stopping) return
     const ticket = this.ticket
+    const revision = this.valveRevision
     this.polling = true
     try {
       const s = await this.request(
@@ -201,8 +304,30 @@ export class Controller {
         undefined,
         this.model === 'pump' ? STALE_AFTER_MS : undefined,
       )
-      if (ticket !== this.ticket) return
+      if (
+        ticket !== this.ticket ||
+        revision !== this.valveRevision ||
+        this.hold?.released ||
+        this.hold?.pending
+      )
+        return
       this.read(s)
+      if (
+        this.buttonPaused &&
+        (s.operationalMode !== 'SYNC_SCRIPT_PAUSED' ||
+          s.syncScriptToken !== this.script ||
+          s.syncScriptLoop)
+      )
+        this.buttonPaused = false
+      if (
+        this.model === 'glide' &&
+        this.active &&
+        (this.manual || this.sequence) &&
+        valves(s) !== (this.hold?.side ?? 'closed')
+      ) {
+        await this.stop('Stroke valve state changed unexpectedly.')
+        return
+      }
       if (this.model === 'pump' && this.active && this.device.pressure === undefined) {
         await this.stop('Pressure unavailable. Check the pump and release.').catch(() => {})
         return
@@ -211,6 +336,12 @@ export class Controller {
         this.active &&
         (this.manual
           ? s.operationalMode !== this.manualMode() ||
+            (this.groupStop &&
+              this.model === 'ultra' &&
+              (s.oscillatorTargetSpeed !== this.manual.targetSpeed ||
+                s.oscillatorLowPoint !== this.manual.low ||
+                s.oscillatorHighPoint !== this.manual.high)) ||
+            (this.model === 'glide' && s.targetSpeed !== this.manual.targetSpeed) ||
             (this.model === 'pump' && !this.matchesPumpTarget(s, this.manual.targetKpa))
           : !['SYNC_SCRIPT_PLAYING', 'SYNC_PLAYING'].includes(s.operationalMode) ||
             s.syncScriptToken !== this.script ||
@@ -222,6 +353,7 @@ export class Controller {
       this.notify('state', this.device)
     } catch {
       if (ticket !== this.ticket) return
+      this.buttonPaused = false
       this.device = {
         ...this.device,
         mode: 'UNREACHABLE',
@@ -247,8 +379,205 @@ export class Controller {
     if (this.model === 'pump') return 'MANUAL'
     return this.model === 'ultra' ? 'OSCILLATOR_PLAYING' : 'TARGET_SPEED_PLAYING'
   }
+  // A held button renews a local lease. It never sends repeat opens to the service.
+  strokeHeld() {
+    const h = this.hold
+    if (h && !h.pulse && !h.released) h.renew()
+  }
+  releaseStroke() {
+    if (this.manual) this.hold?.release()
+  }
+  // A sync script carries speed only. Schedule valve windows against the same
+  // clock after the API confirms the script. Never replay an earlier pulse.
+  private armValves(ticket: number, at: number, state: any) {
+    const seq = this.sequence
+    if (!seq) return
+    check(
+      valves(state) === 'closed' && !state.syncScriptLoop,
+      'Check both stroke valves before playing.',
+    )
+    const start = Math.max(
+      at,
+      Number.isFinite(state.syncScriptCurrentTime) ? state.syncScriptCurrentTime : at,
+    )
+    const ref = performance.now()
+    const base = start + seq.offset
+    let i = 0
+    const next = () => {
+      if (!this.active || ticket !== this.ticket || seq !== this.sequence) return
+      const now = base + performance.now() - ref
+      while (i < seq.windows.length) {
+        const window = seq.windows[i++]
+        if (
+          window.start < at + seq.offset ||
+          window.end <= now ||
+          window.end > seq.end + seq.offset
+        )
+          continue
+        if (window.start > now) {
+          i--
+          this.valveTimer = setTimeout(next, Math.ceil(window.start - now))
+          return
+        }
+        // Skip a busy or late window. The close deadline never slides forward.
+        if (
+          !this.hold &&
+          !this.loading &&
+          !this.stopping &&
+          performance.now() < this.deadline &&
+          this.device.mode === 'SYNC_SCRIPT_PLAYING' &&
+          valves(this.device) === 'closed' &&
+          seq.budget.reserve(window.side)
+        ) {
+          void this.openValve(window.side, Math.max(1, Math.floor(window.end - now)), true).catch(
+            () => {},
+          )
+        }
+      }
+    }
+    this.valveTimer = setTimeout(next, 0)
+  }
+  async stroke(side: Stroke | null, level: Automation = 'off') {
+    check(this.model === 'glide', 'Stroke controls require VacuGlide 2.')
+    if (side === null) {
+      this.releaseStroke()
+      return this.hold?.closed
+    }
+    check(side === 'plus' || side === 'minus', 'Invalid stroke direction.')
+    check(
+      level === 'off' || (typeof level === 'string' && Object.hasOwn(pulses, level)),
+      'Invalid pulse level.',
+    )
+    check(
+      this.active &&
+        this.manual &&
+        !this.uncertain &&
+        !this.stopping &&
+        !this.loading &&
+        !this.hold &&
+        performance.now() < this.deadline &&
+        this.device.mode === this.manualMode() &&
+        valves(this.device) === 'closed',
+      'Wait for Manual Drive and both valves to be ready.',
+    )
+    return this.openValve(side, level === 'off' ? 1200 : pulses[level].width, level !== 'off')
+  }
+  private async openValve(side: Stroke, delay: number, pulse: boolean) {
+    const expected = (s: any) =>
+      this.manual
+        ? s.operationalMode === this.manualMode()
+        : s.operationalMode === 'SYNC_SCRIPT_PLAYING' &&
+          s.syncScriptToken === this.script &&
+          !s.syncScriptLoop
+    const budget = this.sequence?.budget
+    const path = 'valve/stroke-' + side
+    let wake!: () => void
+    const released = new Promise<void>((resolve) => {
+      wake = resolve
+    })
+    let timer: ReturnType<typeof setTimeout>
+    const h: StrokeHold = {
+      side,
+      pulse,
+      pending: true,
+      released: false,
+      renew: () => {
+        clearTimeout(timer)
+        timer = setTimeout(h.release, delay)
+      },
+      release: () => {
+        if (h.released) return
+        clearTimeout(timer)
+        h.released = true
+        wake()
+      },
+      closed: Promise.resolve(),
+    }
+    this.hold = h
+    ++this.valveRevision
+    h.renew()
+    // Start timing when we send, not when the cloud acknowledges the open.
+    let failed = false
+    const opening = this.request(path, { valveState: true }, 1600)
+      .then((state) => {
+        if (h.released) return
+        check(expected(state) && valves(state) === side, 'Stroke valve unconfirmed.')
+        budget?.confirm(side)
+        this.read(state)
+        this.notify('state', this.device)
+      })
+      .catch(() => {
+        failed = true
+        h.release()
+      })
+      .finally(() => {
+        h.pending = false
+      })
+    const shut = () => this.request(path, { valveState: false }, 1600)
+    h.closed = released.then(async () => {
+      // Release immediately. A delayed open could overtake this first close.
+      if (h.pending) await Promise.allSettled([opening, shut()])
+      const reply = await shut()
+      const state =
+        reply?.operationalMode && valves(reply) === 'closed'
+          ? reply
+          : await this.request('state', undefined, 1600)
+      check(valves(state) === 'closed', 'Stroke valve closure unconfirmed.')
+      if (this.active) {
+        check(expected(state), 'Playback changed during a valve command.')
+        this.read(state)
+        this.notify('state', this.device)
+      }
+      check(!failed, 'Stroke valve opening unconfirmed.')
+    })
+    try {
+      await h.closed
+    } catch (error) {
+      if (this.active) await this.stop('Valve command failed. Check the device.')
+      throw error
+    } finally {
+      if (this.hold === h) this.hold = undefined
+      ++this.valveRevision
+    }
+  }
+  private async stopGlide(inFlight?: Promise<unknown>) {
+    const holding = this.hold
+    holding?.release()
+    const motor = () =>
+      this.request(this.manual ? 'target-speed/stop' : 'sync-script/stop', null, 1800)
+    const halt = async () => {
+      if (inFlight) await Promise.allSettled([inFlight, motor()])
+      await motor()
+    }
+    // Never delay stopping the motor behind valve traffic, or vice versa.
+    const results = await Promise.allSettled([halt(), holding?.closed])
+    const closeBoth = () =>
+      Promise.allSettled(
+        ['plus', 'minus'].map((side) =>
+          this.request('valve/stroke-' + side, { valveState: false }, 1600),
+        ),
+      )
+    if (
+      results[1].status === 'rejected' ||
+      this.uncertain ||
+      (!holding && valves(this.device) !== 'closed')
+    )
+      await closeBoth()
+    const checkState = async () => this.read(await this.request('state', undefined, 1800))
+    let s = await checkState()
+    if (valves(s) !== 'closed') {
+      await closeBoth()
+      s = await checkState()
+    }
+    check(
+      this.idle(s.operationalMode) && valves(s) === 'closed',
+      'Motor or valve stop unconfirmed.',
+    )
+  }
   async drive(settings: Drive, limits?: Limits) {
     const update = limits === undefined
+    if (!update) this.buttonPaused = false
+    check(!this.hold, 'Release the stroke control before changing speed.')
     check(!this.uncertain && !this.loading && !this.stopping, 'Wait for the previous command.')
     if (update)
       check(
@@ -279,6 +608,16 @@ export class Controller {
           )
         else check(Math.abs(state.currentVacuumKpa) < 1, 'Release vacuum before starting.')
       }
+      if (this.model === 'glide')
+        check(
+          valves(state) === 'closed',
+          'Confirm both stroke valves are closed before Manual Drive.',
+        )
+      if (this.model === 'glide' && update)
+        check(
+          state.targetSpeed === this.manual?.targetSpeed,
+          'Motor speed changed outside PulseDeck.',
+        )
       const { seconds } = settings
       if (!update) {
         this.mediaEnd = 0
@@ -337,9 +676,14 @@ export class Controller {
             ? result.oscillatorTargetSpeed === speed &&
               result.oscillatorLowPoint === minY &&
               result.oscillatorHighPoint === maxY
-            : result.targetSpeed === speed),
+            : result.targetSpeed === speed && valves(result) === 'closed'),
         'Manual settings unconfirmed.',
       )
+      this.manual!.targetSpeed = speed
+      if (this.model === 'ultra') {
+        this.manual!.low = minY
+        this.manual!.high = maxY
+      }
       return this.device
     } catch (e) {
       if (ticket === this.ticket && this.active)
@@ -364,6 +708,7 @@ export class Controller {
     )
     check(this.model !== 'pump', 'Pause before seeking a pressure session.')
     check(Number.isSafeInteger(at) && at >= 0 && at < this.mediaEnd, 'Invalid video position.')
+    clearTimeout(this.valveTimer)
     const ticket = ++this.ticket
     const current = () =>
       check(
@@ -380,6 +725,11 @@ export class Controller {
     this.loading = true
     try {
       // Keep the old stop timer armed until the device is verified.
+      if (this.hold) {
+        this.hold.release()
+        await this.hold.closed
+        current()
+      }
       const s = await this.request('state', undefined, 1800)
       current()
       sameScript(s)
@@ -389,6 +739,7 @@ export class Controller {
       current()
       sameScript(response)
       this.read(response)
+      this.armValves(ticket, at, response)
       return this.device
     } catch (e) {
       if (ticket === this.ticket && this.active) await this.stop('Seek failed. Playback stopped.')
@@ -398,7 +749,16 @@ export class Controller {
       this.loading = false
     }
   }
-  async start(plan: Plan, limits: Limits, at: number, videoMs?: number, original = false) {
+  async start(
+    plan: Plan,
+    limits: Limits,
+    at: number,
+    videoMs?: number,
+    original = false,
+    buttonResume = false,
+  ) {
+    if (buttonResume) check(this.canResumeFromButton, 'No paused Ultra session to resume.')
+    this.buttonPaused = false
     check(
       !this.active && !this.loading && !this.stopping && !this.uncertain,
       'Wait for a confirmed stop.',
@@ -426,12 +786,17 @@ export class Controller {
           'Release vacuum and verify the reading before starting.',
         )
       const key = JSON.stringify(data)
-      if (
-        !this.script ||
-        this.currentKey !== key ||
-        this.script !== state.syncScriptToken ||
-        !['SYNC_SCRIPT_PAUSED', 'SYNC_PAUSED'].includes(state.operationalMode)
-      ) {
+      const sameScript =
+        !!this.script &&
+        this.currentKey === key &&
+        this.script === state.syncScriptToken &&
+        ['SYNC_SCRIPT_PAUSED', 'SYNC_PAUSED'].includes(state.operationalMode)
+      if (buttonResume)
+        check(
+          sameScript && !state.syncScriptLoop && this.device.events,
+          'Paused script changed. Review it in PulseDeck.',
+        )
+      if (!sameScript) {
         let file: FormData | undefined
         if (!data.exercises) {
           file = new FormData()
@@ -474,6 +839,17 @@ export class Controller {
         )
       this.deadline =
         performance.now() + (this.mediaEnd && !plan.pump ? 16777214 : limits.minutes * 60000)
+      if (this.model === 'glide') {
+        const windows = valveWindows(plan)
+        const budget =
+          at > 0 && this.lastBudget?.planId === plan.id
+            ? this.lastBudget.budget
+            : strokeBudget(plan.glideRules ?? {})
+        budget.update(plan.glideRules ?? {})
+        this.lastBudget = { planId: plan.id, budget }
+        this.sequence = windows.length ? { windows, offset: limits.offset, end, budget } : undefined
+      }
+      if (buttonResume) check(this.device.events, 'Button connection lost. Resume in PulseDeck.')
       this.active = true
       this.schedule(end, at)
       this.pendingStart = this.request('sync-script/start', { startTimeMs: at })
@@ -487,6 +863,7 @@ export class Controller {
           playing.syncScriptToken === this.script,
         'Device failed to confirm playback.',
       )
+      this.armValves(ticket, at, playing)
       return this.device
     } catch (e) {
       if (ticket === this.ticket && this.active) await this.stop('Start interrupted.')
@@ -538,10 +915,21 @@ export class Controller {
       'Manual stop unconfirmed.',
     )
   }
-  stop(reason = 'Stopped.', replacing = false): Promise<void> {
+  stop(reason = 'Stopped.', replacing = false, pause = false, fromPair = false): Promise<void> {
+    if (this.groupStop && !fromPair) return this.groupStop(reason)
+    this.buttonPaused = false
+    const revision = ++this.pauseRevision
+    const allowResume =
+      pause &&
+      this.model === 'ultra' &&
+      this.active &&
+      !this.manual &&
+      !this.loading &&
+      !this.uncertain
     if (this.stopping) return this.stopping
     ++this.ticket
     clearTimeout(this.timer)
+    clearTimeout(this.valveTimer)
     const moving = this.active || this.uncertain
     const endpoint = this.manual
       ? this.model === 'ultra'
@@ -553,6 +941,8 @@ export class Controller {
     const attempt = async () => {
       if (moving && this.model === 'pump' && this.manual) {
         await this.releaseManualPump(inFlight)
+      } else if (moving && (this.manual || this.sequence) && this.model === 'glide') {
+        await this.stopGlide(inFlight)
       } else if (moving) {
         if (inFlight) {
           await Promise.allSettled([inFlight, this.request(endpoint, null)])
@@ -570,8 +960,17 @@ export class Controller {
           )
         }
         check(this.idle(s.operationalMode), 'Motion stop unconfirmed.')
+        this.buttonPaused =
+          allowResume &&
+          revision === this.pauseRevision &&
+          this.device.events &&
+          s.operationalMode === 'SYNC_SCRIPT_PAUSED' &&
+          !!this.script &&
+          s.syncScriptToken === this.script &&
+          !s.syncScriptLoop
       }
       this.manual = undefined
+      this.sequence = undefined
       this.uncertain = false
       this.notify(replacing ? 'handoff' : 'stopped', this.device, reason)
     }
@@ -581,7 +980,9 @@ export class Controller {
         const warning =
           this.model === 'pump'
             ? 'Release unconfirmed. Use the physical emergency release now.'
-            : 'Stop unconfirmed. Use the physical power control now.'
+            : this.model === 'glide' && (this.manual || this.sequence)
+              ? 'Motor stop or valve closure unconfirmed. Use the physical power control now.'
+              : 'Stop unconfirmed. Use the physical power control now.'
         this.notify('warning', this.device, warning)
         throw Error(warning)
       })
@@ -591,9 +992,11 @@ export class Controller {
     return this.stopping
   }
   close() {
+    this.buttonPaused = false
     ++this.ticket
     this.feed?.abort()
     clearInterval(this.monitor)
+    clearTimeout(this.valveTimer)
     clearTimeout(this.timer)
     this.token = ''
     this.script = ''
