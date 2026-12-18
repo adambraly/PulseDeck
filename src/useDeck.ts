@@ -6,7 +6,7 @@ import { manualCeiling, pumpSyncIssue } from './pressure.ts'
 import { usePair, type PairApi } from './usePair.ts'
 import { usePlaylist } from './usePlaylist.ts'
 import { seekVideo, checkLength, blockReason, compilePlayback, readPlan } from './sync.ts'
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import {
   defaults,
   factory,
@@ -51,6 +51,7 @@ declare global {
       ) => Promise<{ name: string; text: string } | { problem: string } | null>
       stop: (pause?: boolean) => Promise<Device | undefined>
       fullscreen: (enabled: boolean) => Promise<boolean>
+      mediaShortcuts: (enabled: boolean) => void
       heartbeat: () => void
       listen: (fn: (type: string, device: Device, message?: string) => void) => void
     }
@@ -780,8 +781,13 @@ export function useDeck() {
       fail(error)
     }
   }
-  const action = useRef({ shortcut, stop, release, deviceButton })
-  action.current = { shortcut, stop, release, deviceButton }
+  const now = owner ?? (paused === 'media' && !clip ? null : paused)
+  // Keep a playing or paused video intact while browsing. A separate Studio
+  // or Manual Drive run keeps its stop shortcut even when viewing the player.
+  const mediaShortcuts = !otherPairMode && (now === 'media' || (inMedia && !owner))
+  useLayoutEffect(() => api.mediaShortcuts(mediaShortcuts), [mediaShortcuts])
+  const action = useRef({ shortcut, stop, release, deviceButton, mediaShortcuts })
+  action.current = { shortcut, stop, release, deviceButton, mediaShortcuts }
   useEffect(() => {
     api
       .load()
@@ -819,7 +825,7 @@ export function useDeck() {
     function key(e: KeyboardEvent) {
       if (e.repeat) return
       if (e.key === 'Escape') {
-        void action.current.stop()
+        if (!action.current.mediaShortcuts) void action.current.stop()
         show('')
         return
       }
@@ -863,7 +869,6 @@ export function useDeck() {
     }, 70)
     return () => clearInterval(tick)
   }, [owner, applied?.seconds, mediaEnd, sessionEnd])
-  const now = owner ?? (paused === 'media' && !clip ? null : paused)
   const nowAt = now === 'media' ? playlist.at : now === 'drive' ? driveAt : sessionAt
   const nowEnd =
     now === 'media' ? mediaEnd : now === 'drive' ? (applied?.seconds ?? 0) * 1000 : sessionEnd
@@ -948,6 +953,7 @@ export function useDeck() {
     manualOnly,
     seeking,
     interrupted,
+    mediaShortcuts,
     inMedia,
   }
 }

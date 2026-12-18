@@ -321,7 +321,12 @@ function App() {
           )}
           <DeviceMenu d={d} />
           <div className="divider" />
-          <StopButton quiet={!deviceAttention(d)} both={d.pair.engaged} on={() => void d.stop()} />
+          <StopButton
+            quiet={!deviceAttention(d)}
+            both={d.pair.engaged}
+            showShortcut={!d.mediaShortcuts}
+            on={() => void d.stop()}
+          />
         </header>
         <div className="content">
           {d.pair.fault && (
@@ -428,7 +433,10 @@ function App() {
             Toggle video fullscreen <kbd>F</kbd>
           </div>
           <div className="apart">
-            Exit fullscreen, or stop when windowed <kbd>Esc</kbd>
+            Exit fullscreen without stopping video <kbd>Esc</kbd>
+          </div>
+          <div className="apart">
+            Stop Session Studio or Manual Drive <kbd>Esc</kbd>
           </div>
           <div className="apart">
             Global stop while connected <kbd>Ctrl + Shift + Space</kbd>

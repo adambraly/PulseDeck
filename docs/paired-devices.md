@@ -15,7 +15,7 @@ Choose **Pair two devices** at the top of **Settings** or in the device menu bes
 
 Choose [Media Center](../README.md#paired-video-controls) after pairing. **Start Ultra** uploads the video’s motion script to AI Ultra only. The media speed, travel and offset settings apply to that script. Use **Start Glide** separately during playback. Its speed slider respects the Glide limit in Settings. The manual stroke buttons work while the Glide motor runs. The video does not trigger valve openings.
 
-**Stop Glide** leaves Ultra and the video running. A failed seek, a supported hardware stop event, lost connection, pause or video end requests both stops. Verify both devices if a command fails. Resuming starts only the Ultra. The two-script clock check belongs to Studio and does not run during video playback.
+`Esc` exits fullscreen and keeps playback unchanged. Use **Stop both** to end video playback and request both device stops. **Stop Glide** leaves Ultra and the video running. A failed seek, a supported hardware stop event, lost connection, pause or video end requests both stops. Verify both devices if a command fails. Resuming starts only the Ultra. The two-script clock check belongs to Studio and does not run during video playback.
 
 ## Before a live run
 

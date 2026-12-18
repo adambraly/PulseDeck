@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('pulse', {
   strokeHeld: () => ipcRenderer.send('stroke-held'),
   companion: (file: File) => ipcRenderer.invoke('companion', webUtils.getPathForFile(file)),
   fullscreen: call('fullscreen'),
+  mediaShortcuts: (enabled: boolean) => ipcRenderer.send('media-shortcuts', enabled),
   stop: call('stop'),
   heartbeat: () => ipcRenderer.send('heartbeat'),
   listen: (fn: (...args: unknown[]) => void) => {

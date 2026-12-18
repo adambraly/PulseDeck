@@ -189,13 +189,19 @@ async function init() {
   win.removeMenu()
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
+  // Electron sees keys before the player does. Keep the native stop shortcut
+  // in sync with the one shown in the header, including during background video.
+  let mediaShortcuts = false
+  ipcMain.on('media-shortcuts', (e, enabled) => {
+    if (e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)
+      mediaShortcuts = enabled === true
+  })
   win.webContents.on('before-input-event', (_, input) => {
-    // Fullscreen Media Center handles Escape in the renderer. A held key must
-    // not turn into a hardware stop once the window has been restored.
     if (
       input.key === 'Escape' &&
       input.type === 'keyDown' &&
       !input.isAutoRepeat &&
+      !mediaShortcuts &&
       !win.isFullScreen() &&
       (controller || pair)
     )
