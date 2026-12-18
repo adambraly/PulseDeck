@@ -55,11 +55,11 @@ Use **Settings → Pair two devices → Connect pair**. Open a paired project in
 
 ## Reading Timing preview
 
-Try **Top and bottom** or enter a description such as
+**Top and bottom** uses the upper 20 points of your allowed travel, or less if your range is narrower. With 0–100% travel available and both speed ceilings at 100%, it generates the following prompt.
 
-> Ultra speed 50%, travel 80–100%, Glide speed 15%, increase suction at the top, decrease suction at the bottom
+> 2 min, Ultra speed 10%, travel 80–100%, Glide speed 15%, increase suction at the top, decrease suction at the bottom
 
-The chart shows a full session or an eight-second window. Rows show planned Ultra travel, Ultra speed, VacuGlide speed and the two valve directions. The playhead uses a common clock. Editing this prompt never changes Manual Drive or sends a command.
+The chart opens on **Full session**. Choose **8 seconds** to inspect individual openings at the playhead. The Stroke − and Stroke + counts cover the visible window. The total below the chart covers the whole session. Rows show planned Ultra travel, Ultra speed, VacuGlide speed and the two valve directions. The playhead uses a common clock. Editing this prompt never changes Manual Drive or sends a command.
 
 | Phrase | Interpretation |
 | --- | --- |
@@ -73,7 +73,7 @@ The chart shows a full session or an eight-second window. Rows show planned Ultr
 | `decrease suction during recovery` | Reserve the final fifth of each main movement phase, rounded to whole seconds, for a slower Ultra target and one Stroke + request at the start. The speed floor still applies. The overall duration stays fixed. |
 | `Glide: speed 18%, alternate stroke minus x3 and stroke plus x2` | Use the Glide vocabulary for timed groups. Put this clause after the Ultra instructions. Choose either timed groups or endpoint instructions in a prompt, then edit each phase separately in Studio. |
 
-The [manufacturer’s script timing guide](https://developers.autoblow.com/guides/mcp/) gives 400 position units per second at full Ultra script speed. At 50%, moving 20 units takes about 100 ms in the nominal model. A 300 ms valve pulse would still be open when the next two cues arrive. **Wide travel** shows how slower, longer movements change the spacing. A diagram with enough space still cannot predict network latency or mechanical delay.
+The [manufacturer’s script timing guide](https://developers.autoblow.com/guides/mcp/) gives 400 position units per second at full Ultra script speed. In the example, each 20-unit move takes 500 ms. Each 300 ms opening leaves 200 ms for the valve to close before the next cue. Changing the speed to 50% shortens the move to 100 ms, so PulseDeck flags the overlap and blocks live playback. **Wide travel** shows how slower, longer movements change the spacing. A diagram with enough space still cannot predict network latency or mechanical delay.
 
 ## What the app can verify
 

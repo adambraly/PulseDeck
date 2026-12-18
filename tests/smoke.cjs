@@ -1014,10 +1014,9 @@ async function pairChecks() {
   assert.equal(await win.getByText('Timing preview', { exact: true }).count(), 0)
   await tap('Generator')
   await tap('Top and bottom')
-  await win
-    .getByText(/no closure gap/)
-    .first()
-    .waitFor({ state: 'attached' })
+  await win.getByText('Limits and planned timing checked').waitFor()
+  assert.equal(await button('Full session').getAttribute('aria-pressed'), 'true')
+  await tap('8 seconds')
   await tap('Every third stroke')
   await win.getByText('Limits and planned timing checked').waitFor()
   await snap('paired-generator')
@@ -1368,11 +1367,79 @@ async function pairChecks() {
   )
 }
 
+async function previewChecks() {
+  assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), user)
+  await win.evaluate(async () => {
+    const { data } = await window.pulse.load()
+    data.limits = { ...data.limits, low: 0, high: 100, speed: 100 }
+    data.glideLimits = { ...data.limits }
+    await window.pulse.save(data)
+  })
+  await win.reload()
+  await win.locator('.hero h2').waitFor()
+  await click('Settings')
+  await click('Pair two devices')
+  await click('Try in simulation')
+  await click('Generator')
+  await win.getByText(/Ultra up to 100% · Travel 0–100% · Glide up to 100%/).waitFor()
+  const button = (name) => win.getByRole('button', { name, exact: true }).first()
+  const prompt = win.getByLabel('Paired prompt', { exact: true })
+  for (const name of [
+    'Top and bottom',
+    'Every third stroke',
+    'Wide travel',
+    'Timed groups',
+    'Motor only',
+  ]) {
+    await click(name)
+    await win.getByText('Limits and planned timing checked').waitFor()
+    assert.equal(await button('Full session').getAttribute('aria-pressed'), 'true', name)
+    const ticks = win.locator('.pp-ticks span')
+    assert.equal(
+      await ticks.last().innerText(),
+      await win.locator('.pp-scrub b').last().innerText(),
+    )
+    if (name === 'Top and bottom') {
+      assert.match(await prompt.inputValue(), /Ultra speed 10%, travel 80–100%/)
+      await snap('preview-top')
+    }
+    if (name === 'Every third stroke') await snap('paired-generator')
+    await click('8 seconds')
+    assert.equal(await ticks.last().innerText(), '00:08')
+    if (name === 'Every third stroke') {
+      assert.match(
+        await win.locator('.pp-chart').innerText(),
+        /0 in view · [1-9]\d* total openings/,
+      )
+      await win.getByLabel('Paired position', { exact: true }).fill('9000')
+      assert.equal(await ticks.first().innerText(), '00:08')
+      assert.match(await win.locator('.pp-chart').innerText(), /[1-9]\d* in view/)
+    }
+    if (name === 'Top and bottom') {
+      assert.deepEqual((await win.locator('.pp-axis b').allInnerTexts()).slice(-2), ['× 8', '× 7'])
+      await snap('preview-detail')
+    }
+  }
+  await prompt.fill(
+    'Ultra speed 50%, travel 80–100%, increase suction at the top, decrease suction at the bottom, Glide speed 15%',
+  )
+  await click('Generate')
+  await win
+    .getByText(/no closure gap/)
+    .first()
+    .waitFor({ state: 'attached' })
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: five paired presets, full session default, zoomed counts and custom timing warning',
+  )
+}
+
 async function run() {
   await launch()
   await size(1360, 910)
   await snap('dashboard')
   console.log('Initial render', await win.title())
+  if (process.argv.includes('--pair-previews')) return previewChecks()
   if (process.argv.includes('--paired')) return pairChecks()
   if (process.argv.includes('--live')) return liveChecks()
   if (process.argv.includes('--quick')) return

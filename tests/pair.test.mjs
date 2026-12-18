@@ -141,7 +141,10 @@ test('independent model limits, numeric validation and shared timer', () => {
 })
 test('paired preview distinguishes physical base, top band, speed and timing conflicts', () => {
   const previewPair = (text, limits) => planPair(generatePair(text, limits).project, limits)
-  const result = previewPair(pairPrompts[1][1], limits)
+  const result = previewPair(
+    'Ultra speed 50%, travel 80–100%, increase suction at the top, decrease suction at the bottom, Glide speed 15%',
+    limits,
+  )
   assert.equal(result.spans[0].step.low, 80)
   assert.equal(result.spans[0].step.high, 100)
   assert.equal(result.motion[1].at, 100)

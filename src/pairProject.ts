@@ -80,28 +80,37 @@ export type Schedule = {
   glideFloor: number
 }
 
-export const pairPrompts = [
-  [
-    'Wide travel',
-    '2 min, Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
-  ],
-  [
-    'Top and bottom',
-    'Ultra speed 50%, travel 80–100%, increase suction at the top, decrease suction at the bottom, Glide speed 15%',
-  ],
-  [
-    'Every third stroke',
-    '5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery',
-  ],
-  [
-    'Timed groups',
-    '3 min, Ultra 12–30% speed, smooth, full travel; Glide: speed 18%, alternate stroke minus x3 and stroke plus x2',
-  ],
-  [
-    'Motor only',
-    '3 min, 6 phases, heartbeat, alternate low and high; Glide: 10–25% speed, smooth, motor only',
-  ],
-] as const
+export function pairPromptsFor({ ultra, glide }: PairLimits) {
+  const low = Math.max(ultra.low, ultra.high - 20)
+  // 4 travel units/s per speed point. Leave at least 500 ms per leg
+  // for a 300 ms opening and a closed interval before the opposite cue.
+  const speed = Math.min(ultra.speed, Math.floor((ultra.high - low) / 2))
+  const minutes = Math.min(2, ultra.minutes, glide.minutes)
+  return [
+    [
+      'Wide travel',
+      '2 min, Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
+    ],
+    [
+      'Top and bottom',
+      `${minutes} min, Ultra speed ${speed}%, travel ${low}–${ultra.high}%, Glide speed ${Math.min(15, glide.speed)}%, increase suction at the top, decrease suction at the bottom`,
+    ],
+    [
+      'Every third stroke',
+      '5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery',
+    ],
+    [
+      'Timed groups',
+      '3 min, Ultra 12–30% speed, smooth, full travel; Glide: speed 18%, alternate stroke minus x3 and stroke plus x2',
+    ],
+    [
+      'Motor only',
+      '3 min, 6 phases, heartbeat, alternate low and high; Glide: 10–25% speed, smooth, motor only',
+    ],
+  ] as const
+}
+
+export const pairPrompts = pairPromptsFor({ ultra: defaults, glide: defaults })
 
 export function blankStep(l: PairLimits): PairStep {
   return {

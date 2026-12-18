@@ -6,6 +6,7 @@ import {
   generatePair,
   pairFrame,
   pairPrompts,
+  pairPromptsFor,
   planPair,
   pairStarters,
   readPairProject,
@@ -14,7 +15,39 @@ import { pairCommands } from '../src/paired.ts'
 
 const l = { ultra: defaults, glide: { ...defaults, speed: 30 } }
 const full = { ultra: { ...defaults, speed: 100, low: 0, high: 100 }, glide: defaults }
+const overlap =
+  'Ultra speed 50%, travel 80–100%, increase suction at the top, decrease suction at the bottom, Glide speed 15%'
 const make = (i, limits = l) => generatePair(pairPrompts[i][1], limits).project
+test('Paired examples pass timing checks and compile at default and full limits', () => {
+  const unlimited = { ...full, glide: { ...defaults, speed: 100 } }
+  for (const limits of [{ ultra: defaults, glide: defaults }, unlimited]) {
+    for (const [label, prompt] of pairPromptsFor(limits)) {
+      const project = generatePair(prompt, limits).project
+      const timeline = planPair(project, limits)
+      assert.deepEqual(timeline.issues, [], label)
+      assert.doesNotThrow(() => compilePair(project, limits), label)
+      if (label === 'Top and bottom') {
+        assert.equal(project.steps[0].high, limits.ultra.high)
+        assert.equal(project.steps[0].low, limits.ultra.high - 20)
+        assert.deepEqual(
+          timeline.events.slice(0, 2).map((e) => [e.side, e.start, e.end]),
+          [
+            ['minus', 500, 800],
+            ['plus', 1000, 1300],
+          ],
+        )
+        assert.ok(timeline.events.every((e, i, a) => !i || e.start > a[i - 1].end))
+      }
+    }
+  }
+})
+test('Top and bottom adapts to a narrower travel range and lower Glide ceiling', () => {
+  const limits = { ultra: { ...defaults, low: 30, high: 40 }, glide: { ...defaults, speed: 10 } }
+  const project = generatePair(pairPromptsFor(limits)[1][1], limits).project
+  const { low, high, speed, glide } = project.steps[0]
+  assert.deepEqual([low, high, speed, glide], [30, 40, 5, 10])
+  assert.doesNotThrow(() => compilePair(project, limits))
+})
 test('Both tracks use one clock, including turns, valve edges and the last frame', () => {
   const t = planPair(make(0), l)
   assert.equal(t.duration, 120000)
@@ -90,7 +123,7 @@ test('Paired files round trip, preserve schedule, and cannot become manual comma
 test('No endpoint commands without explicit cues, no silent limit expansion', () => {
   const p = make(4)
   assert.equal(planPair(p, l).events.length, 0)
-  const unsafe = make(1)
+  const unsafe = generatePair(overlap, l).project
   const t = planPair(unsafe, l)
   assert.equal(t.spans[0].step.speed, 50)
   assert.match(t.issues.join(' '), /no closure gap/)
@@ -122,7 +155,7 @@ test('Two speed ceilings, independent caps and base semantics stay separate', ()
 })
 test('live pair export validates both limits, first holds, window conflicts and action rates', () => {
   const p = make(0)
-  assert.throws(() => compilePair(make(1, full), full), /closure gap/)
+  assert.throws(() => compilePair(generatePair(overlap, full).project, full), /closure gap/)
   assert.throws(() => compilePair(p, { ...l, glide: { ...l.glide, speed: 10 } }), /Glide speed/)
   assert.throws(() => compilePair(p, { ...l, ultra: { ...l.ultra, low: 25 } }), /Outside Ultra/)
   p.steps[0] = { ...p.steps[0], shape: 'Break', top: 'off', bottom: 'off' }

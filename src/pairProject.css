@@ -67,7 +67,7 @@
 .pp-plot {
   display: grid;
   grid-template-columns: 146px minmax(0, 1fr);
-  gap: 14px;
+  gap: 5px 14px;
   margin: 14px 0 8px;
 }
 .pp-axis {
@@ -106,6 +106,24 @@
   overflow: hidden;
   cursor: crosshair;
   touch-action: none;
+}
+.pp-ticks {
+  grid-column: 2;
+  position: relative;
+  height: 14px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #a8adc3;
+}
+.pp-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.pp-ticks span:first-child {
+  transform: none;
+}
+.pp-ticks span:last-child {
+  transform: translateX(-100%);
 }
 .pp-draw svg {
   width: 100%;

@@ -25,7 +25,7 @@ import { clock, shapes, uid, type Shape } from './engine.ts'
 import { pulseTiming, strokeName, ruleLabel, type Stroke } from './glide.ts'
 import {
   pairFrame,
-  pairPrompts,
+  pairPromptsFor,
   blankStep,
   type PairProject,
   type PairStep,
@@ -92,19 +92,21 @@ function Timeline({
   timeline: t,
   at,
   seek,
-  initialZoom = false,
   disabled = false,
 }: {
   timeline: Schedule
   at: number
   seek: (n: number) => void
-  initialZoom?: boolean
   disabled?: boolean
 }) {
-  const [zoom, setZoom] = useState(initialZoom)
+  const [zoom, setZoom] = useState(false)
   const view = zoom ? Math.min(8000, t.duration) : t.duration
   const start = zoom ? Math.min(Math.floor(at / view) * view, Math.max(0, t.duration - view)) : 0
   const frame = pairFrame(t, at)
+  const visible = useMemo(
+    () => (zoom ? t.events.filter((e) => e.start < start + view && e.end > start) : t.events),
+    [t, zoom, start, view],
+  )
   const marks = useMemo(() => {
     const x = (time: number) => ((time - start) * 1000) / view
     const end = start + view
@@ -149,11 +151,10 @@ function Timeline({
         119 - pairFrame(t, Math.min(end - 0.001, start + (view * i) / 800)).glide * 0.32,
       ])
     const lanes = { minus: new Map<number, number>(), plus: new Map<number, number>() }
-    for (const e of t.events)
-      if (e.start < end && e.end > start) {
-        const left = Math.max(0, Math.floor(x(e.start)))
-        lanes[e.side].set(left, Math.max(left + 2, Math.min(1000, x(e.end))))
-      }
+    for (const e of visible) {
+      const left = Math.max(0, Math.floor(x(e.start)))
+      lanes[e.side].set(left, Math.min(1000, Math.max(left + 2, x(e.end))))
+    }
     return (
       <svg
         viewBox="0 0 1000 168"
@@ -214,8 +215,8 @@ function Timeline({
         ))}
       </svg>
     )
-  }, [t, view, start, zoom])
-  const counts = useMemo(() => t.events.filter((e) => e.side === 'minus').length, [t])
+  }, [t, view, start, zoom, visible])
+  const minusCount = useMemo(() => visible.filter((e) => e.side === 'minus').length, [visible])
   const active = frame.event
   const pointer = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return
@@ -234,6 +235,7 @@ function Timeline({
               key={label}
               className={zoom === !!i ? 'active' : ''}
               aria-pressed={zoom === !!i}
+              title={i ? 'Inspect eight seconds around the playhead' : 'See all phases'}
               onClick={() => setZoom(!!i)}
             >
               {label}
@@ -252,8 +254,8 @@ function Timeline({
                     percent(frame.pos),
                     percent(frame.ultra),
                     percent(frame.glide),
-                    '× ' + counts,
-                    '× ' + (t.events.length - counts),
+                    '× ' + minusCount,
+                    '× ' + (visible.length - minusCount),
                   ][i]
                 }
               </b>
@@ -274,6 +276,13 @@ function Timeline({
         >
           {marks}
           <i style={{ left: ((at - start) / view) * 100 + '%' }} />
+        </div>
+        <div className="pp-ticks" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span key={i} style={{ left: i * 25 + '%' }}>
+              {clock(start + (view * i) / 4)}
+            </span>
+          ))}
         </div>
       </div>
       <div className="pp-scrub">
@@ -296,7 +305,10 @@ function Timeline({
           {active ? strokeName(active.side) + ' open · ' + active.origin : 'Valves closed'}
         </small>
         <small>
-          {t.events.length} openings{t.omitted ? ' · ' + t.omitted + ' skipped at phase ends' : ''}
+          {zoom
+            ? visible.length + ' in view · ' + t.events.length + ' total openings'
+            : t.events.length + ' openings'}
+          {t.omitted ? ' · ' + t.omitted + ' skipped at phase ends' : ''}
         </small>
       </div>
     </div>
@@ -304,6 +316,7 @@ function Timeline({
 }
 
 export function PairGenerator({ d }: Props) {
+  const pairPrompts = pairPromptsFor(d.pair.limits)
   const q = d.pairedProject
   const [at, setAt] = useState(0)
   const t = q.preview?.timeline
@@ -378,7 +391,6 @@ export function PairGenerator({ d }: Props) {
                   timeline={t}
                   at={Math.min(t.duration, at)}
                   seek={setAt}
-                  initialZoom
                 />
                 <Issues list={t.issues} />
               </>
@@ -843,7 +855,7 @@ export function PairStudio({ d }: Props) {
                   : 'Simulation only'}
           </span>
         </div>
-        {t && <Timeline timeline={t} at={q.at} seek={q.seek} disabled={!q.canSeek} />}
+        {t && <Timeline key={p.id} timeline={t} at={q.at} seek={q.seek} disabled={!q.canSeek} />}
         <Issues list={q.issues} />
         {d.pair.live && (
           <div className="paired-live-status">

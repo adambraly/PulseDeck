@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.16.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
+**PulseDeck 1.16.1** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -80,7 +80,7 @@ With a pair selected in Settings, open **Generator**. Choose **Every third strok
 
 > 5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery
 
-1. Choose **Generate** to review **Timing preview**. Switch between the full session and an eight-second view. Try **Top and bottom** to see how 300 ms openings can overlap requests 100 ms apart.
+1. Choose **Generate** to review **Timing preview**. The chart starts on **Full session**. Choose **8 seconds** to inspect individual openings near the playhead. **Top and bottom** alternates valve directions at the turning points within your upper travel range.
 2. **Open in studio** lets you correct timing or limit conflicts. Edit phase duration, Ultra speed and travel, Glide speed and valve timing. The shared playhead follows both tracks. **Play simulation** lets you pause, resume and scrub. Simulation sends no commands, even with both devices online.
 3. **Save to library** keeps the two tracks together. Paired Library includes starter projects, saved sessions and import. **Export pair** preserves editable phases and timing rules in a `.pair.pulse.json` file. See the [paired project guide](docs/paired-devices.md) for cue counting, recovery timing and file handling.
 
