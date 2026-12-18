@@ -70,6 +70,7 @@ export type Device = {
 }
 export type Saved = {
   pairedProjects?: import('./pairProject.ts').PairProject[]
+  pairRatings?: import('./paired.ts').PairRating[]
   plans: Plan[]
   favorites: string[]
   history: { title: string; ms: number; time: number; live: boolean; model?: Model }[]

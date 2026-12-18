@@ -46,6 +46,7 @@ type StrokeHold = {
 }
 export class Controller {
   private hold?: StrokeHold
+  manualHolds: import('../src/paired.ts').ManualHolds = {}
   private valveRevision = 0
   private valveTimer?: ReturnType<typeof setTimeout>
   private sequence?: {
@@ -63,6 +64,11 @@ export class Controller {
   private timer?: ReturnType<typeof setTimeout>
   private ticket = 0
   private polling = false
+  // Reuse the state requests already made while idle. No extra traffic or commands.
+  idleReplies: number[] = []
+  private recordIdleReply(sent: number) {
+    this.idleReplies = [...this.idleReplies.slice(-4), Math.ceil(performance.now() - sent)]
+  }
   private currentKey = ''
   private script = ''
   private buttonPaused = false
@@ -214,12 +220,14 @@ export class Controller {
       'Device is busy.',
     )
     const revision = this.ticket
+    const sent = performance.now()
     const state = await this.request('state', undefined, 2000)
     check(revision === this.ticket, 'Paired start cancelled.')
     this.read(state)
     check(this.idle(state.operationalMode), models[this.model] + ' must be idle before starting.')
     if (this.model === 'glide')
       check(valves(state) === 'closed', 'Verify both stroke valves are closed.')
+    this.recordIdleReply(sent)
   }
   // Paired Studio owns a two-stage start. Neither member may start during
   // upload. Script identifiers stay in the main process.
@@ -449,6 +457,7 @@ export class Controller {
     const ticket = this.ticket
     const revision = this.valveRevision
     this.polling = true
+    const sent = performance.now()
     try {
       const s = await this.request(
         'state',
@@ -462,6 +471,7 @@ export class Controller {
         this.hold?.pending
       )
         return
+      if (this.groupStop && !this.active && this.idle(s.operationalMode)) this.recordIdleReply(sent)
       this.read(s)
       if (
         this.buttonPaused &&
@@ -627,6 +637,9 @@ export class Controller {
       wake = resolve
     })
     let timer: ReturnType<typeof setTimeout>
+    const manualPair = !pulse && !!this.groupStop && !!this.manual
+    const sent = performance.now()
+    let confirmed = false
     const h: StrokeHold = {
       side,
       pulse,
@@ -641,6 +654,20 @@ export class Controller {
         clearTimeout(timer)
         h.released = true
         wake()
+        if (manualPair) {
+          const lastMs = Math.round(performance.now() - sent)
+          const prev = this.manualHolds[side]
+          this.manualHolds = {
+            ...this.manualHolds,
+            last: side,
+            [side]: {
+              count: (prev?.count ?? 0) + 1,
+              lastMs,
+              totalMs: (prev?.totalMs ?? 0) + lastMs,
+              confirmed: (prev?.confirmed ?? 0) + Number(confirmed),
+            },
+          }
+        }
       },
       closed: Promise.resolve(),
     }
@@ -653,6 +680,7 @@ export class Controller {
       .then((state) => {
         if (h.released) return
         check(expected(state) && valves(state) === side, 'Stroke valve unconfirmed.')
+        confirmed = true
         budget?.confirm(side)
         this.read(state)
         this.notify('state', this.device)

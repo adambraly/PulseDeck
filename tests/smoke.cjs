@@ -1021,14 +1021,23 @@ async function pairChecks() {
   await win.getByText('Limits and planned timing checked').waitFor()
   await snap('paired-generator')
   await tap('Wide travel')
+  await win.getByText('Going up · Stroke −').waitFor()
+  await tap('8 seconds')
+  await snap('preview-direction')
   await tap('Open in studio')
+  assert.equal(
+    await win.getByLabel('Valve timing', { exact: true }).inputValue(),
+    'Travel direction',
+  )
+  assert.equal(await win.getByLabel('Going up', { exact: true }).inputValue(), 'minus')
+  assert.equal(await win.getByLabel('Going down', { exact: true }).inputValue(), 'plus')
   await win.getByLabel('Paired session title').fill('Range exchange')
   await win.getByLabel('Paired session title').blur()
   await snap('paired-studio')
   await tap('8 seconds')
   await win.getByLabel('Paired position', { exact: true }).fill('1020')
   await win
-    .getByText(/Stroke − open/)
+    .getByText(/Stroke \+ open · Moving down/)
     .first()
     .waitFor()
   await tap('Reset')
@@ -1047,7 +1056,7 @@ async function pairChecks() {
   await win.getByLabel('Phase duration', { exact: true }).fill('28')
   await win.getByLabel('Ultra peak speed').fill('12')
   await win.getByLabel('Glide peak speed').fill('14')
-  await win.getByLabel('Every N arrivals').fill('2')
+  await win.getByLabel('Every N moves').fill('2')
   await tap('Duplicate phase')
   await tap('Move phase up')
   await tap('Remove phase')
@@ -1167,6 +1176,13 @@ async function pairChecks() {
           s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
         else throw Error('Unexpected command')
       }
+      if (
+        test.delay &&
+        model === 'glide' &&
+        route === 'state' &&
+        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
+      )
+        await new Promise((resolve) => setTimeout(resolve, test.delay))
       if (s.operationalMode === 'SYNC_SCRIPT_PLAYING')
         s.syncScriptCurrentTime = Math.round(performance.now() - s.reference)
       return Response.json(s)
@@ -1181,6 +1197,9 @@ async function pairChecks() {
   await button('Start both').waitFor()
   assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
   await tap('Session studio')
+  await win.locator('.pp-timing summary').click()
+  await win.getByText(/Idle round trips/).waitFor()
+  await win.locator('.pp-timing summary').click()
   await tap('Play simulation')
   await win.waitForTimeout(250)
   await tap('Pause simulation')
@@ -1230,6 +1249,25 @@ async function pairChecks() {
   const trace = await app.evaluate(() => globalThis.dualTest.writes)
   assert.ok(trace.includes('oscillate/stop') && trace.includes('target-speed/stop'))
   assert.equal(trace.filter((x) => x === 'valve/stroke-minus').length, 2)
+  const writesBeforeRating = trace.length
+  await tap('Rate this pairing')
+  await win
+    .getByText(/Stroke − × 1 · Last/)
+    .first()
+    .waitFor()
+  await tap('8 out of 10')
+  await tap('No')
+  await tap('Save rating')
+  await win.getByText(/1 exact · 8.0/).waitFor()
+  await win.locator('.rating-entry').scrollIntoViewIfNeeded()
+  await snap('rating-panel')
+  await tap('Close ratings')
+  const rating = await win.evaluate(async () => (await window.pulse.load()).data.pairRatings[0])
+  assert.equal(rating.holds.minus.count, 1)
+  assert.equal(rating.score, 8)
+  assert.equal(rating.ultra, 27)
+  assert.equal(rating.glide, 23)
+  assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), writesBeforeRating)
   await tap('Start both')
   await win.locator('.pair-transport .stop').waitFor()
   await win.keyboard.press('Escape')
@@ -1282,6 +1320,22 @@ async function pairChecks() {
       ),
     ),
   )
+  await tap('Start both devices')
+  await button('Pause both').waitFor()
+  await app.evaluate(() => {
+    globalThis.dualTest.delay = 1100
+  })
+  await win
+    .getByText(/VacuGlide 2 reply took/)
+    .first()
+    .waitFor()
+  await win.locator('.pp-slow').waitFor()
+  assert.equal(await win.locator('.pp-slow td').last().innerText(), 'Unavailable')
+  await win.locator('.pp-readings').scrollIntoViewIfNeeded()
+  await snap('timing-stop')
+  await app.evaluate(() => {
+    globalThis.dualTest.delay = 0
+  })
   console.log(
     'PASS: paired live transport with fake devices, cancellation, upload, locked controls, paused seek and stop',
   )
@@ -1341,7 +1395,7 @@ async function pairChecks() {
   await tap('Library')
   await win.getByText('Range exchange', { exact: true }).waitFor()
   await tap('Open in studio')
-  assert.equal(await win.getByLabel('Every N arrivals').inputValue(), '2')
+  assert.equal(await win.getByLabel('Every N moves').inputValue(), '2')
   const pairFile = path.join(user, 'range.pair.pulse.json')
   await app.evaluate(
     ({ session }, file) =>
@@ -1357,7 +1411,7 @@ async function pairChecks() {
   assert.equal(await win.getByText('Range exchange', { exact: true }).count(), 0)
   await win.getByLabel('Import paired project').setInputFiles(pairFile)
   await tap('Replace draft')
-  assert.equal(await win.getByLabel('Every N arrivals').inputValue(), '2')
+  assert.equal(await win.getByLabel('Every N moves').inputValue(), '2')
   console.log(
     'PASS: paired prompt, editor, active simulation, library, restart, file round trip and hardware isolation',
   )

@@ -31,6 +31,8 @@ import { type PairLimits } from './paired.ts'
 // A paired document has no single-device "phases" or "actions" array.
 // Times are integers in ms on one shared clock. Only source settings are saved.
 export type Direction = Stroke | 'off'
+export const travelGapMs = 200
+export const travelOpenMs = 800
 export type PairStep = {
   name: string
   secs: number
@@ -45,6 +47,7 @@ export type PairStep = {
   every: number
   openMs: number
   base?: boolean
+  follow?: boolean
   valve?: ValveTiming
   dip?: number
   recovery?: number
@@ -89,7 +92,7 @@ export function pairPromptsFor({ ultra, glide }: PairLimits) {
   return [
     [
       'Wide travel',
-      '2 min, Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
+      '2 min, Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction on the way up, less suction on the way down',
     ],
     [
       'Top and bottom',
@@ -197,7 +200,7 @@ export function validateProject(p: PairProject) {
       s &&
         keys(
           s,
-          'name secs speed shape low high glide glideShape top bottom every openMs base valve dip recovery glideDip glideRecovery',
+          'name secs speed shape low high glide glideShape top bottom every openMs base follow valve dip recovery glideDip glideRecovery',
         ),
       at + 'Unknown phase setting.',
     )
@@ -210,7 +213,9 @@ export function validateProject(p: PairProject) {
         isDir(s.bottom) &&
         validInt(s.every, 1, 1000) &&
         validInt(s.openMs, 1, 1000) &&
-        (s.base === undefined || typeof s.base === 'boolean'),
+        (s.base === undefined || typeof s.base === 'boolean') &&
+        (s.follow === undefined || typeof s.follow === 'boolean') &&
+        (!s.follow || (!s.base && !s.valve && (s.top !== 'off' || s.bottom !== 'off'))),
       at + 'Check endpoint directions, interval and opening time.',
     )
     const moving = s.shape !== 'Break'
@@ -363,7 +368,33 @@ export function planPair(p: PairProject, l: PairLimits): Schedule {
       const point = motion[cursor],
         before = motion[cursor - 1]
       cursor++
-      if (v || point.at >= end || point.pos === before.pos) continue
+      if (v || point.pos === before.pos) continue
+      if (step.follow) {
+        // Direction is determined by the compiled motion, including at phase boundaries.
+        const up = point.pos > before.pos
+        const side = up ? step.top : step.bottom
+        if (side === 'off' || (up ? ++tops : ++bottoms) % step.every !== 0) continue
+        const available = point.at - before.at - travelGapMs
+        if (available <= 0) {
+          // A phase can split one movement into a partial departure and arrival.
+          if (
+            (point.at === end && point.pos !== (up ? step.high : step.low)) ||
+            (before.at === start && before.pos !== (up ? step.low : step.high))
+          )
+            omitted++
+          else warn('Travel is too fast for a closed gap. Slow down or widen the range.')
+          continue
+        }
+        if (previous && before.at - previous.end < travelGapMs)
+          warn(
+            'Allow ' +
+              travelGapMs +
+              ' ms after the previous valve opening before following travel.',
+          )
+        add(before.at, side, Math.min(step.openMs, available), up ? 'Moving up' : 'Moving down')
+        continue
+      }
+      if (point.at >= end) continue
       if (step.top !== 'off' && point.pos === step.high && ++tops % step.every === 0)
         add(point.at, step.top, step.openMs, 'Top')
       if (
@@ -374,9 +405,18 @@ export function planPair(p: PairProject, l: PairLimits): Schedule {
       )
         add(point.at, step.bottom, step.openMs, step.base ? 'Base' : 'Bottom')
     }
-    if (step.top !== 'off' && tops < step.every) warn('Too few top arrivals for this interval.')
+    if (step.top !== 'off' && tops < step.every)
+      warn(
+        step.follow
+          ? 'Too few upward movements for this interval.'
+          : 'Too few top arrivals for this interval.',
+      )
     if (step.bottom !== 'off' && bottoms < step.every && (!step.base || step.low === 0))
-      warn('Too few bottom arrivals for this interval.')
+      warn(
+        step.follow
+          ? 'Too few downward movements for this interval.'
+          : 'Too few bottom arrivals for this interval.',
+      )
     if (
       !span.events.length &&
       (step.top !== 'off' || step.bottom !== 'off') &&
@@ -449,7 +489,8 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
     every = 1,
     openMs = 300,
     base = false
-  let hasInterval = false
+  let hasInterval = false,
+    follow = false
   const action =
     '(?:(?:increase|more|raise|stronger|decrease|reduce|less|lower|weaker) (?:suction|vacuum)|stroke ?(?:minus|plus|[+\\-]))'
   const edge = '(?:top|bottom|base|upper end|lower end|peak)'
@@ -466,12 +507,18 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
     hasInterval = true
   }
   function cue(a: string, where: string, frequency?: string) {
+    const direction = where === 'up' || where === 'down'
+    check(
+      (top === 'off' && bottom === 'off' && recovery === 'off') || follow === direction,
+      'Use either travel directions or endpoint taps in one prompt. Edit phases separately in Studio.',
+    )
+    follow = direction
     const side = /increase|more|raise|stronger|minus|-$/.test(a) ? 'minus' : 'plus'
     if (frequency) setIntervalPhrase(frequency)
     if (/recovery|recoveries/.test(where)) {
       check(recovery === 'off', 'Choose one recovery action.')
       recovery = side
-    } else if (/bottom|base|lower/.test(where)) {
+    } else if (/bottom|base|lower|down/.test(where)) {
       check(bottom === 'off', 'Choose one lower endpoint action.')
       bottom = side
       base = where === 'base'
@@ -481,6 +528,15 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
     }
     return ' '
   }
+  const travel =
+    '(?:(?:on |during )?(?:the )?way (up|down)|(?:while |when )?(?:moving|going|travelling|traveling) (up|down)|(?:on |during )?(?:the )?(up|down)stroke)\\b'
+  text = text
+    .replace(new RegExp('\\b(?:hold )?(' + action + ') ' + travel, 'g'), (_, a, w, m, s) =>
+      cue(a, w || m || s),
+    )
+    .replace(new RegExp('\\b' + travel + '[ ,]+(?:hold )?(' + action + ')', 'g'), (_, w, m, s, a) =>
+      cue(a, w || m || s),
+    )
   const when = '(?:when (?:it is |it.s |the ultra is )?)?at (?:the )?'
   text = text
     .replace(
@@ -523,6 +579,7 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
     )
   const coordinated = top !== 'off' || bottom !== 'off' || recovery !== 'off'
   if (coordinated) {
+    if (follow) openMs = travelOpenMs
     let width = false
     text = text.replace(/\b(?:open(?: for)? |for )?(\d+)\s*(?:ms|milliseconds?)\b/g, (_, n) => {
       check(!width && validInt(+n, 1, 1000), 'Use one pulse width of 1–1000 ms.')
@@ -658,6 +715,7 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
       top: stopped ? 'off' : top,
       bottom: stopped ? 'off' : bottom,
       base,
+      ...(follow && !stopped ? { follow: true } : {}),
       every,
       openMs,
       dip: phase.dip,
@@ -713,8 +771,15 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
   const summary = [
     spec.travelDescription,
     glideText ? 'Glide · ' + glideText : 'Glide defaults to ' + defaultGlide + '% speed',
-    ...(top !== 'off' ? ['Top · ' + strokeName(top)] : []),
-    ...(bottom !== 'off' ? [(base ? 'Base' : 'Bottom') + ' · ' + strokeName(bottom)] : []),
+    ...(top !== 'off' ? [(follow ? 'Going up · ' : 'Top · ') + strokeName(top)] : []),
+    ...(bottom !== 'off'
+      ? [(follow ? 'Going down' : base ? 'Base' : 'Bottom') + ' · ' + strokeName(bottom)]
+      : []),
+    ...(follow
+      ? ['Up to ' + openMs + ' ms open · ' + travelGapMs + ' ms closed before turns']
+      : top !== 'off' || bottom !== 'off'
+        ? [openMs + ' ms endpoint taps']
+        : []),
     ...(hasInterval
       ? ['Every ' + every + ' arrivals at each selected endpoint, counted per phase']
       : []),

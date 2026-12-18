@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Controller } from '../desktop/controller.ts'
-import { PairController } from '../desktop/pair.ts'
+import { PairController, clockDelay } from '../desktop/pair.ts'
 import { defaults } from '../src/engine.ts'
-import { pairLimits, pairCommands, initialPair } from '../src/paired.ts'
+import { savedRating, matchPair, pairLimits, pairCommands, initialPair } from '../src/paired.ts'
 import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
 
 const limits = pairLimits({ limits: defaults, glideLimits: { ...defaults, speed: 30 } })
@@ -193,10 +193,39 @@ test('pair checks both devices before motion, updates only the changed motor, an
   await pair.stop()
   await hold
   assert.ok(pair.idle)
+  const last = pair.snapshot()
+  assert.equal(last.lastManual.ultra, 25)
+  assert.equal(last.holds.minus.count, 1)
+  assert.equal(last.holds.minus.confirmed, 1)
+  assert.ok(last.holds.minus.lastMs >= 10)
+  assert.equal(last.holds.minus.totalMs, last.holds.minus.lastMs)
   assert.equal(states.glide.strokeMinusValve, false)
   assert.equal(states.ultra.operationalMode, 'OSCILLATOR_PAUSED')
   assert.equal(states.glide.operationalMode, 'TARGET_SPEED_PAUSED')
   await assert.rejects(pair.edit(initial))
+})
+test('Pairing ratings store only scored settings and hold summaries, with no device credentials', () => {
+  const row = {
+    ultra: 39,
+    glide: 49,
+    low: 50,
+    high: 100,
+    score: 7,
+    resistance: 'yes',
+    valve: 'closed',
+    holds: { last: 'minus', minus: { lastMs: 140, totalMs: 360, count: 2, confirmed: 1 } },
+  }
+  const saved = savedRating({ ...row, ignored: 'extra', holds: { ...row.holds, ignored: 'extra' } })
+  assert.deepEqual(saved, row)
+  assert.equal(matchPair(saved, row), 0)
+  assert.equal(matchPair(saved, { ...row, glide: 54 }), 1)
+  assert.equal(matchPair(saved, { ...row, low: 0 }), 2)
+  assert.equal(matchPair(saved, { ...row, glide: 100 }), 2)
+  assert.equal(matchPair(saved, { ...row, glide: 50, low: 0 }), 3)
+  assert.throws(() => savedRating({ ...row, score: 11 }))
+  assert.throws(() =>
+    savedRating({ ...row, holds: { minus: { ...row.holds.minus, confirmed: 3 } } }),
+  )
 })
 test('a failed start halts the other motor without waiting for the failed controller', async (t) => {
   const { pair, connect, log, fail } = fake(t)
@@ -260,7 +289,14 @@ test('shared timer is not extended by slider edits', async (t) => {
   assert.ok(pair.idle)
 })
 
-const program = () => compilePair(generatePair(pairPrompts[0][1], limits).project, limits)
+const program = () =>
+  compilePair(
+    generatePair(
+      '2 min, Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
+      limits,
+    ).project,
+    limits,
+  )
 const permit = () => true
 test('Studio verifies both paused tracks before starting, uses two files, and coordinates pause and seek', async (t) => {
   const { pair, connect, log, states, starts, uploads } = fake(t)
@@ -334,6 +370,48 @@ test('Studio closes an in-flight valve on pause and does not replay that cue on 
   assert.equal(pair.snapshot().studio.skipped, 1)
   await pair.stop()
 })
+test('Clock checks avoid nearby open and close requests without delaying the next read', () => {
+  const events = [
+    { start: 1500, end: 1700 },
+    { start: 2400, end: 2950 },
+  ]
+  assert.equal(clockDelay(events, 0, 0), 1350)
+  assert.equal(clockDelay(events, 1, 1500), 1300)
+  assert.equal(clockDelay(events, 2, 3000), 1500)
+})
+test('Idle timing reuses status requests and sends no control commands', async (t) => {
+  const { pair, connect, log } = fake(t)
+  await connect()
+  await Promise.all([pair.ultra.pairPreflight(), pair.glide.pairPreflight()])
+  for (const device of ['ultra', 'glide']) {
+    assert.equal(pair.snapshot().idleReplies[device].length, 1)
+    assert.equal(log.filter((k) => k === device + '/state').length, 2)
+  }
+  assert.ok(log.every((k) => /\/(info|state|connected)$/.test(k)))
+})
+test('A slow reply records the device, measured round trip and failed check after both stops', async (t) => {
+  const { pair, connect, states } = fake(t)
+  await connect()
+  await pair.playStudio(program(), 0, false, permit)
+  const original = pair.glide.trackClock.bind(pair.glide)
+  pair.glide.trackClock = async () => ({ ...(await original()), latency: 551 })
+  await wait(1780)
+  assert.ok(pair.idle)
+  const state = pair.snapshot()
+  assert.match(state.message, /VacuGlide 2 reply took 1102 ms/)
+  assert.equal(state.studio, undefined)
+  assert.equal(state.readings.length, 2)
+  const last = state.readings.at(-1)
+  assert.ok(last.at >= 1200)
+  assert.equal(last.glide, 1102)
+  assert.equal(last.difference, undefined)
+  assert.ok(last.problem)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.equal(states.glide.strokeMinusValve, false)
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /1102 ms/)
+  assert.equal(pair.snapshot().readings.length, 1)
+})
 test('starting with clock skew stops both without opening a valve', async (t) => {
   const { pair, connect, skew, states, log } = fake(t)
   await connect()
@@ -351,6 +429,8 @@ test('mid-run clock drift cancels future cues and closes both valves', async (t)
   await wait(1780)
   assert.ok(pair.idle)
   assert.match(pair.snapshot().message, /clocks differ/)
+  assert.ok(pair.snapshot().readings.at(-1).difference > 250)
+  assert.ok(pair.snapshot().readings.at(-1).problem)
   assert.equal(states.glide.strokeMinusValve, false)
   assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
 })

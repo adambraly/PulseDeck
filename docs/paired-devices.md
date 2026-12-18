@@ -32,7 +32,7 @@ A supported pause, mode or speed-down button event on either device requests bot
 ## From a prompt to a paired project
 
 1. Select **Generator** after setting up the pair. Choose an example or type an Ultra prompt followed by the Glide speed and valve instructions. **What can I type?** shows examples. **Generate variation** keeps the request and varies the draft.
-2. Choose **Open in studio** to edit the draft. Select a phase in the list or drag the timeline. Changing the duration, travel endpoints or pattern recalculates the shared schedule. Set **Valve timing** to **Closed**, **Endpoints** or **Timed group**. An interval of three counts every third arrival at each selected endpoint independently. Counters restart at phase boundaries.
+2. Choose **Open in studio** to edit the draft. Select a phase in the list or drag the timeline. Changing the duration, travel endpoints or pattern recalculates the shared schedule. Set **Valve timing** to **Closed**, **Endpoints**, **Travel direction** or **Timed group**. An interval of three counts every third arrival at each selected endpoint independently. Counters restart at phase boundaries.
 3. Resolve any timing or limit issues before playing the simulation or saving to Library. Settings apply to both tracks. A pulse that would extend beyond a phase is skipped and counted beneath the chart. Edit or export the draft if you need to correct it later.
 4. **Save to library** updates the project. **Save copy** keeps both versions. Use **Export pair** and **Import** to move a versioned `.pair.pulse.json` project between installations. Imported projects receive a new ID. The file contains settings for both tracks and excludes device credentials and the original prompt. Single-device files remain separate.
 5. **Play simulation** runs only the timeline. **Reset** returns to zero. You can open Dashboard during the simulation to view both planned speeds and the active phase. Stop Manual Drive before starting the simulation.
@@ -52,6 +52,22 @@ Use **Settings → Pair two devices → Connect pair**. Open a paired project in
 - **Valve timing** — Openings use planned Ultra travel and the reported Ultra clock. Scheduling waits for both starts and the first clock check. An opening can be skipped if the window has passed, the previous valve is still busy, the timing is uncertain or a count limit is reached. This can include the first cue at zero. Late requests never extend the scheduled close time. The counters report requests sent and cues skipped during playback.
 - **Pause and seek** — **Pause both** requests two stops and checks valve closure. Scrub while paused or select a phase. **Resume both** verifies the same scripts and starts both from the selected point. Skipped sections are not replayed on resume. Rewinding does not trigger an already attempted opening a second time. Counts and elapsed run time remain in effect until a full stop.
 - **End the session** — Use **Stop session**, **Stop both** or `Esc` to clear the paused state and enable editing. A supported stop event from either device ends both tracks. It cannot restart them. Check each device independently if the app reports an unconfirmed stop.
+
+### Timing check
+
+Expand **Timing check** under the paired controls while connected. The idle readings reuse the last five successful status requests per device. Leave both devices idle for about 18 seconds to collect a fresh set. This tests the network path without starting motors, uploading scripts or opening valves. It cannot measure a running script gap.
+
+During playback PulseDeck retains six paired checks in memory. Each row shows the estimated script time, each full round trip and which script appears ahead. If a reply took over 1,000 ms the estimate is unreliable and appears as unavailable. A separate 250 ms limit applies to the estimated gap. A failed check expands the table and keeps the readings visible after the stop. For comparison, **Motor only** has no valve requests. An idle test cannot predict behavior under load.
+
+[![Timing check with a simulated slow reply](screenshots/timing-stop.png)](screenshots/timing-stop.png)
+
+### Personal ratings
+
+In paired Manual Drive select **Rate this pairing** to review the current or most recent confirmed settings. Mark synchrony from 1 to 10 and record resistance separately. Compare one change at a time. The same travel range and speeds within five percentage points of each control count as nearby. This is a search filter, independent of device limits. Matches compare settings only. Review the hold counts alongside the score.
+
+For each valve the app shows the last request duration, total time held and how many opens were acknowledged before release during this run. A hold measures dispatch to release, including automatic release on stop. Neither this timing nor the latest reported valve state measures pressure. Ratings are saved only on request, separately from playback history. Use the trash icon to delete a rating.
+
+[![Pairing ratings with sample data from simulated devices](screenshots/rating-panel.png)](screenshots/rating-panel.png)
 
 ## Reading Timing preview
 
@@ -73,7 +89,9 @@ The chart opens on **Full session**. Choose **8 seconds** to inspect individual 
 | `decrease suction during recovery` | Reserve the final fifth of each main movement phase, rounded to whole seconds, for a slower Ultra target and one Stroke + request at the start. The speed floor still applies. The overall duration stays fixed. |
 | `Glide: speed 18%, alternate stroke minus x3 and stroke plus x2` | Use the Glide vocabulary for timed groups. Put this clause after the Ultra instructions. Choose either timed groups or endpoint instructions in a prompt, then edit each phase separately in Studio. |
 
-The [manufacturer’s script timing guide](https://developers.autoblow.com/guides/mcp/) gives 400 position units per second at full Ultra script speed. In the example, each 20-unit move takes 500 ms. Each 300 ms opening leaves 200 ms for the valve to close before the next cue. Changing the speed to 50% shortens the move to 100 ms, so PulseDeck flags the overlap and blocks live playback. **Wide travel** shows how slower, longer movements change the spacing. A diagram with enough space still cannot predict network latency or mechanical delay.
+The [manufacturer’s script timing guide](https://developers.autoblow.com/guides/mcp/) gives 400 position units per second at full Ultra script speed. In the example, each 20-unit move takes 500 ms. Each 300 ms opening leaves 200 ms for the valve to close before the next cue. Changing the speed to 50% shortens the move to 100 ms, so PulseDeck flags the overlap and blocks live playback. **Wide travel** uses “more suction on the way up, less suction on the way down”. For its 20–80% range at 15% speed, each move takes one second. The plan requests Stroke − on the rise and Stroke + on the return for 800 ms each. **Going up** and **Going down** can be reversed or disabled independently in Studio. The planner shortens the opening to leave at least 200 ms closed before a turn and flags moves too short for a gap. A partial move at a phase boundary can be skipped. Existing endpoint projects retain their taps. A diagram with enough space still cannot predict network latency or mechanical delay.
+
+[![Eight-second view of the Wide travel example](screenshots/preview-direction.png)](screenshots/preview-direction.png)
 
 ## What the app can verify
 

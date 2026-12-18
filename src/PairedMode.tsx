@@ -11,11 +11,23 @@ import {
   Wind,
   ArrowRight,
   ShieldCheck,
+  Star,
+  Trash2,
 } from 'lucide-react'
 import { pairFrame } from './pairProject.ts'
 import { clock, models } from './engine.ts'
-import { pairModels, pairMaxSeconds, offline, type PairModel } from './paired.ts'
-import { strokeName, type Stroke } from './glide.ts'
+import {
+  matchPair,
+  savedRating,
+  type PairSettings,
+  type ManualHolds,
+  type PairRating,
+  pairModels,
+  pairMaxSeconds,
+  offline,
+  type PairModel,
+} from './paired.ts'
+import { strokeName, valves, type Stroke } from './glide.ts'
 import type { Deck } from './useDeck.ts'
 import { DeviceArt } from './visuals.tsx'
 import { Dual, Range, Switch } from './ui.tsx'
@@ -480,6 +492,205 @@ export function PairOverview({ d }: { d: Deck }) {
   )
 }
 
+function settingsText(v: PairSettings) {
+  return 'Ultra ' + v.ultra + '% · Glide ' + v.glide + '% · Travel ' + v.low + '–' + v.high + '%'
+}
+function holdText(holds: ManualHolds, side: Stroke) {
+  const h = holds[side]
+  return (
+    strokeName(side) +
+    (h
+      ? ' × ' +
+        h.count +
+        ' · Last ' +
+        h.lastMs +
+        ' ms · Total ' +
+        h.totalMs +
+        ' ms · ' +
+        h.confirmed +
+        ' confirmed'
+      : ' · None')
+  )
+}
+function reported(v: PairRating['valve']) {
+  return v === 'minus' || v === 'plus'
+    ? strokeName(v) + ' open'
+    : v === 'closed'
+      ? 'Both closed'
+      : v === 'both'
+        ? 'Both open'
+        : 'Unknown'
+}
+function RatingPanel({ d }: Props) {
+  const p = d.pair
+  const [open, toggle] = useState(false)
+  const [score, setScore] = useState(0)
+  const [resistance, setResistance] = useState<PairRating['resistance']>()
+  const [all, showAll] = useState(false)
+  const items = d.data.pairRatings ?? []
+  const current = p.state?.values ?? p.state?.lastManual
+  const holds = p.state?.holds ?? {}
+  const valve = p.state && !offline(p.state.glide) ? valves(p.state.glide) : 'unknown'
+  const allowed =
+    !!current && !p.busy && !p.editing && !p.held && !p.fault && !d.pairedProject.playing
+  const matches = items
+    .map((item, index) => ({ item, index, rank: matchPair(p.values, item) }))
+    .sort((a, b) => a.rank - b.rank)
+  const exact = matches.filter((m) => m.rank === 0)
+  const close = matches.filter((m) => m.rank === 1)
+  const flags = exact.filter((m) => m.item.resistance === 'yes').length
+  const hint = exact.length
+    ? exact.length +
+      ' exact · ' +
+      (exact.reduce((sum, m) => sum + m.item.score, 0) / exact.length).toFixed(1) +
+      '/10' +
+      (flags ? ' · Resistance reported ' + flags + '×' : '')
+    : close.length
+      ? close.length + ' nearby'
+      : items.length
+        ? items.length + ' saved'
+        : 'Compare your settings'
+  const key = current && settingsText(current)
+  useEffect(() => {
+    setScore(0)
+    setResistance(undefined)
+  }, [key, holds.minus?.count, holds.plus?.count, p.state?.since])
+  function save() {
+    if (!current || !allowed || !score || !resistance) return
+    const rating = savedRating({ ...current, holds, valve, score, resistance })
+    d.patch({ pairRatings: [rating, ...items] })
+    setScore(0)
+    setResistance(undefined)
+    d.note('Pairing rating saved on this PC.')
+  }
+  return (
+    <section className="panel pair-ratings">
+      <div className="apart wrap">
+        <div className="row wrap">
+          <Star size={16} />
+          <b>Pairing ratings</b>
+          <small className={flags ? 'rating-flag' : ''}>{hint}</small>
+        </div>
+        <button className="secondary" aria-expanded={open} onClick={() => toggle(!open)}>
+          {open ? 'Close ratings' : current ? 'Rate this pairing' : 'View ratings'}
+        </button>
+      </div>
+      {open && (
+        <div className="stack rating-body">
+          {current ? (
+            <>
+              <div className="apart wrap">
+                <b>
+                  {p.playing ? 'Current settings' : 'Last run'} · {settingsText(current)}
+                </b>
+                <small>Reported valves · {reported(valve)}</small>
+              </div>
+              <div className="rating-holds">
+                {(['minus', 'plus'] as const).map((side) => (
+                  <span key={side}>{holdText(holds, side)}</span>
+                ))}
+              </div>
+              <small>
+                Holds cover this run, including earlier speed settings. Times run from request to
+                release. Confirmed means the open reply arrived before release.
+                {holds.last ? ' Last request was ' + strokeName(holds.last) + '.' : ''} Pressure is
+                unavailable.
+              </small>
+              <div className="rating-scale" role="group" aria-label="Synchrony rating">
+                <b>Synchrony</b>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <button
+                    key={i}
+                    aria-label={i + 1 + ' out of 10'}
+                    className="secondary"
+                    aria-pressed={score === i + 1}
+                    disabled={!allowed}
+                    onClick={() => setScore(i + 1)}
+                  >
+                    {i + 1}
+                  </button>
+                ))}
+              </div>
+              <div className="apart wrap">
+                <div className="row wrap">
+                  <b>Felt resistance?</b>
+                  {(['no', 'unsure', 'yes'] as const).map((v) => (
+                    <button
+                      key={v}
+                      className="secondary"
+                      aria-pressed={resistance === v}
+                      disabled={!allowed}
+                      onClick={() => setResistance(v)}
+                    >
+                      {v === 'no' ? 'No' : v === 'yes' ? 'Yes' : 'Unsure'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="primary"
+                  onClick={save}
+                  disabled={!allowed || !score || !resistance}
+                >
+                  Save rating
+                </button>
+              </div>
+              {resistance === 'yes' && (
+                <small className="rating-flag">
+                  Stop both devices if you feel resistance. Review the setup before continuing.
+                </small>
+              )}
+            </>
+          ) : (
+            <small>
+              After a paired Manual Drive run, rate the last confirmed settings from 1 to 10.
+              Simulation does not record live settings.
+            </small>
+          )}
+          <small>
+            Saved only on this PC. Nearby means the same travel with both speeds within 5 percentage
+            points. Ratings never change device settings.
+          </small>
+          {!!items.length && (
+            <div className="rating-list">
+              {matches.slice(0, all ? undefined : 3).map(({ item, index, rank }) => (
+                <div className="rating-entry" key={index}>
+                  <strong>{item.score}/10</strong>
+                  <div>
+                    <b>
+                      {['Exact', 'Nearby', 'One change', 'Saved'][rank]} · {settingsText(item)}
+                    </b>
+                    <small className={item.resistance === 'yes' ? 'rating-flag' : ''}>
+                      Resistance · {item.resistance} · {reported(item.valve)}
+                      {item.holds.last ? ' · Last ' + strokeName(item.holds.last) : ' · No holds'}
+                    </small>
+                    {item.holds.last && (
+                      <small>
+                        {holdText(item.holds, 'minus')} / {holdText(item.holds, 'plus')}
+                      </small>
+                    )}
+                  </div>
+                  <button
+                    className="icon"
+                    aria-label={'Delete rating ' + (index + 1)}
+                    onClick={() => d.patch({ pairRatings: items.filter((_, i) => i !== index) })}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+              {items.length > 3 && (
+                <button className="textbtn" onClick={() => showAll(!all)}>
+                  {all ? 'Show fewer' : 'All ' + items.length + ' ratings'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function PairedMode({ d }: Props) {
   const p = d.pair
   const [duration, setDuration] = useState(p.values.seconds || 30)
@@ -582,6 +793,7 @@ export function PairedMode({ d }: Props) {
           <small role="status">{p.editing ? 'Updating controls…' : p.message}</small>
         )}
       </section>
+      <RatingPanel d={d} />
       <div className="info">
         <ShieldCheck />
         <p>

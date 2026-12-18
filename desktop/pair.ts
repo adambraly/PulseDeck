@@ -2,6 +2,9 @@ import { check, models } from '../src/engine.ts'
 import type { PairProgram } from '../src/pairProject.ts'
 import { strokeBudget, valves, type Stroke } from '../src/glide.ts'
 import {
+  maxClockDifferenceMs,
+  maxClockReplyMs,
+  type PairReading,
   pairCommands,
   pairModels,
   offline,
@@ -12,9 +15,31 @@ import {
 } from '../src/paired.ts'
 import { Controller } from './controller.ts'
 
+// Check slightly earlier if a scheduled valve command would coincide with
+// the next state request. Never postpone a check or move a valve command.
+export function clockDelay(events: PairProgram['events'], cursor: number, position: number) {
+  for (let delay = 1500; delay >= 1250; delay -= 50) {
+    const at = position + delay
+    let clear = true
+    for (let i = Math.max(0, cursor - 1); i < events.length; i++) {
+      const e = events[i]
+      if (e.start > at + 125) break
+      if (Math.abs(e.start - at) < 125 || Math.abs(e.end - at) < 125) {
+        clear = false
+        break
+      }
+    }
+    if (clear) return delay
+  }
+  return 1500
+}
+
 // All motor operations stay in the main process. A newer stop invalidates
 // every awaiting preflight, start and edit, even before its HTTP replies arrive.
 export class PairController {
+  private readings: PairReading[] = []
+  private lastManual?: PairState['lastManual']
+  private lastCounts?: PairState['lastCounts']
   private run?: {
     program: PairProgram
     budget: ReturnType<typeof strokeBudget>
@@ -23,6 +48,8 @@ export class PairController {
     synced: number
     drift?: number
     uncertainty: number
+    uncertain: number
+    checkingSince?: number
     cursor: number
     sent: number
     skipped: number
@@ -55,41 +82,88 @@ export class PairController {
     }
   }
   private async align(ticket: number, first: boolean) {
-    const [ultra, glide] = await Promise.all([this.ultra.trackClock(), this.glide.trackClock()])
-    const now = performance.now(),
-      r = this.run
+    const r = this.run
     if (!r || ticket !== this.revision) throw Error('Studio stopped.')
-    const a = ultra.ms + now - ultra.mid,
-      b = glide.ms + now - glide.mid
-    const drift = Math.round(Math.abs(a - b))
-    const expected = r.at + now - r.anchor
-    // These are application stop thresholds, not a claim of physical alignment.
-    check(Math.max(ultra.latency, glide.latency) <= 500, 'Device clock reply too slow.')
-    check(drift <= 250, 'Script clocks differ by ' + drift + ' ms.')
-    check(
-      Math.abs(expected - a) <= 500 && Math.abs(expected - b) <= 500,
-      'One or both script clocks stalled or jumped.',
-    )
-    check(a < r.program.end && b < r.program.end, 'A paired script ended.')
-    if (!first) check(a > r.at && b > r.at - 250, 'A script clock stopped progressing.')
+    const reading: PairReading = { at: 0 }
+    const read = async (m: PairModel) => {
+      const sent = performance.now()
+      try {
+        const sample = await this[m].trackClock()
+        reading[m] = Math.ceil(sample.latency * 2)
+        return sample
+      } catch (error) {
+        throw Error(
+          models[m] +
+            ' check failed after ' +
+            Math.ceil(performance.now() - sent) +
+            ' ms. ' +
+            (error as Error).message,
+        )
+      }
+    }
+    r.checkingSince = performance.now()
+    const record = (problem?: string) => {
+      if (ticket !== this.revision) return
+      reading.at = Math.min(r.program.end, Math.round(r.at + performance.now() - r.anchor))
+      this.readings = [...this.readings.slice(-5), { ...reading, problem }]
+      r.checkingSince = undefined
+    }
+    let a: number, drift: number, now: number, latency: number
+    try {
+      const [ultra, glide] = await Promise.all(pairModels.map(read))
+      now = performance.now()
+      if (ticket !== this.revision) throw Error('Studio stopped.')
+      latency = Math.max(ultra.latency, glide.latency)
+      const slow = pairModels.filter((m) => reading[m]! > maxClockReplyMs)
+      if (slow.length)
+        throw Error(
+          slow.map((m) => models[m] + ' reply took ' + reading[m] + ' ms').join(' · ') +
+            ' (limit ' +
+            maxClockReplyMs +
+            ' ms).',
+        )
+      a = ultra.ms + now - ultra.mid
+      const b = glide.ms + now - glide.mid
+      reading.difference = Math.round(a - b)
+      drift = Math.abs(reading.difference)
+      const expected = r.at + now - r.anchor
+      check(
+        drift <= maxClockDifferenceMs,
+        'Script clocks differ by ' + drift + ' ms (limit ' + maxClockDifferenceMs + ' ms).',
+      )
+      check(
+        Math.abs(expected - a) <= 500 && Math.abs(expected - b) <= 500,
+        'One or both script clocks stalled or jumped.',
+      )
+      check(a < r.program.end && b < r.program.end, 'A paired script ended.')
+      if (!first)
+        check(a > r.at && b > r.at - maxClockDifferenceMs, 'A script clock stopped progressing.')
+      record()
+    } catch (error) {
+      record((error as Error).message)
+      throw error
+    }
     r.at = Math.max(r.at, a)
     r.anchor = now
     r.synced = now
     r.drift = drift
-    r.uncertainty = Math.max(ultra.latency, glide.latency) + drift
+    r.uncertainty = latency + drift
     if (first) {
       this.phase = 'running'
       this.message = 'Both scripts playing.'
     }
     this.send()
     this.queueCue(ticket)
-    this.monitoring = setTimeout(() => {
-      if (ticket !== this.revision) return
-      void this.align(ticket, false).catch((e) => {
-        if (ticket === this.revision)
-          void this.stop((e as Error).message + ' Check both devices.').catch(() => {})
-      })
-    }, 1500)
+    this.monitoring = setTimeout(
+      () => {
+        if (ticket !== this.revision) return
+        void this.align(ticket, false).catch((e) => {
+          if (ticket === this.revision)
+            void this.stop((e as Error).message + ' Check both devices.').catch(() => {})
+        })
+      },
+      clockDelay(r.program.events, r.cursor, r.at),
+    )
   }
   private queueCue(ticket: number) {
     clearTimeout(this.cue)
@@ -107,14 +181,19 @@ export class PairController {
       const left = window.end - position
       // Never queue a late stroke, extend an opening or re-fire an attempted
       // cue after rewinding. Suppress ambiguous windows until clocks agree.
+      const now = performance.now()
+      const uncertain =
+        left <= r.uncertainty ||
+        now - r.synced > 3000 ||
+        (r.checkingSince !== undefined && now - r.checkingSince > maxClockReplyMs)
       if (
         r.attempted.has(i) ||
         position - window.start > 75 ||
-        left <= r.uncertainty ||
-        performance.now() - r.synced > 3000 ||
+        uncertain ||
         !this.ultra.device.events ||
         !this.glide.device.events
       ) {
+        if (uncertain) r.uncertain++
         r.skipped++
         continue
       }
@@ -145,6 +224,8 @@ export class PairController {
           synced: 0,
           drift: undefined,
           uncertainty: Infinity,
+          uncertain: 0,
+          checkingSince: undefined,
           cursor: 0,
           sent: 0,
           skipped: 0,
@@ -160,6 +241,11 @@ export class PairController {
     while (r.cursor < program.events.length && program.events[r.cursor].start < at) r.cursor++
     r.at = at
     r.drift = undefined
+    r.checkingSince = undefined
+    this.readings = []
+    this.lastCounts = undefined
+    this.lastManual = undefined
+    this.glide.manualHolds = {}
     this.phase = 'starting'
     this.message = resume ? 'Checking both paused scripts…' : 'Preparing both scripts…'
     this.send()
@@ -249,6 +335,13 @@ export class PairController {
     return {
       phase: this.phase,
       studio: this.studioStatus(),
+      idleReplies: { ultra: this.ultra.idleReplies, glide: this.glide.idleReplies },
+      readings: this.readings,
+      lastManual: this.lastManual,
+      holds: this.glide.manualHolds,
+      lastCounts: this.run
+        ? { sent: this.run.sent, skipped: this.run.skipped, uncertain: this.run.uncertain }
+        : this.lastCounts,
       sequence: this.version,
       ultra: { ...this.ultra.device },
       glide: { ...this.glide.device },
@@ -309,6 +402,8 @@ export class PairController {
         'Paired start was not confirmed.',
       )
       this.phase = 'running'
+      this.glide.manualHolds = {}
+      this.lastManual = undefined
       this.values = { ...values }
       this.send()
     } catch (error) {
@@ -389,6 +484,10 @@ export class PairController {
           (m, i) => results[i].status === 'rejected' || this[m].uncertain || this[m].active,
         )
         this.since = 0
+        if (this.values) {
+          const { ultra, glide, low, high } = this.values
+          this.lastManual = { ultra, glide, low, high }
+        }
         this.values = undefined
         const keep =
           this.preservePause &&
@@ -396,7 +495,11 @@ export class PairController {
           this.run &&
           this.run.remaining > 0 &&
           this.run.at < this.run.program.end
-        if (!keep) this.run = undefined
+        if (!keep && this.run) {
+          const { sent, skipped, uncertain } = this.run
+          this.lastCounts = { sent, skipped, uncertain }
+          this.run = undefined
+        }
         this.phase = this.faults.length ? 'fault' : keep ? 'paused' : 'idle'
         this.message = this.faults.length
           ? 'Stop unconfirmed on ' +

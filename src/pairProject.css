@@ -346,3 +346,128 @@
 .pp-chart:has(input:disabled) .pp-draw {
   cursor: default;
 }
+.pp-timing {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #111218;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pp-timing summary {
+  cursor: pointer;
+  padding: 12px 14px;
+  color: #b6bbce;
+}
+.pp-timing summary b {
+  color: white;
+  margin: 0 14px 0 5px;
+}
+.pp-readings {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 14px;
+}
+.pp-readings small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pp-idle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.pp-timing table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.pp-timing th,
+.pp-timing td {
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+}
+.pp-timing th {
+  color: #b6bbce;
+}
+.pp-timing .pp-slow {
+  background: #ff964210;
+  color: #ffbd82;
+}
+.pair-ratings {
+  padding: 14px 23px;
+  font-size: 13px;
+}
+.pair-ratings .rating-flag {
+  color: #ffbb85;
+}
+.pair-ratings .secondary {
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.rating-body {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  gap: 13px;
+}
+.rating-scale {
+  display: grid;
+  grid-template-columns: auto repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+.rating-scale b {
+  margin-right: 8px;
+}
+.rating-body button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: #ff725b1a;
+  color: #ff9c86;
+}
+.rating-holds {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.rating-holds span {
+  flex: 1 1 270px;
+  background: #101117;
+  padding: 10px;
+  border-radius: 8px;
+  color: #63dfc9;
+  font-size: 12px;
+}
+.rating-holds span + span {
+  color: #bbabff;
+}
+.rating-list {
+  display: grid;
+  gap: 8px;
+}
+.rating-entry {
+  display: grid;
+  grid-template-columns: 60px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #101117;
+}
+.rating-entry strong {
+  font-size: 18px;
+  color: #ff937b;
+}
+.rating-entry small {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+}
+@media (max-width: 1090px) {
+  .rating-scale .secondary {
+    padding: 8px 3px;
+  }
+  .pair-ratings {
+    padding: 14px;
+  }
+}

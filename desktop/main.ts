@@ -22,6 +22,7 @@ import { PairController } from './pair.ts'
 import {
   offline,
   pairCommands,
+  savedRating,
   pairLimits,
   pairModels,
   type PairValues,
@@ -255,6 +256,7 @@ async function init() {
     const copy: Saved = {
       plans: data.plans,
       pairedProjects: data.pairedProjects,
+      pairRatings: data.pairRatings?.map(savedRating),
       favorites: data.favorites,
       history: data.privateMode ? [] : data.history.slice(0, 100),
       limits: data.limits,

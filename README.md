@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.16.1** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
+**PulseDeck 1.16.2** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -80,7 +80,7 @@ With a pair selected in Settings, open **Generator**. Choose **Every third strok
 
 > 5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery
 
-1. Choose **Generate** to review **Timing preview**. The chart starts on **Full session**. Choose **8 seconds** to inspect individual openings near the playhead. **Top and bottom** alternates valve directions at the turning points within your upper travel range.
+1. Choose **Generate** to review **Timing preview**. The chart starts on **Full session**. Choose **8 seconds** to inspect individual openings near the playhead. **Top and bottom** requests short taps at turning points. **Wide travel** follows movement, with Stroke − as position increases and Stroke + as it decreases. Change either direction in Studio.
 2. **Open in studio** lets you correct timing or limit conflicts. Edit phase duration, Ultra speed and travel, Glide speed and valve timing. The shared playhead follows both tracks. **Play simulation** lets you pause, resume and scrub. Simulation sends no commands, even with both devices online.
 3. **Save to library** keeps the two tracks together. Paired Library includes starter projects, saved sessions and import. **Export pair** preserves editable phases and timing rules in a `.pair.pulse.json` file. See the [paired project guide](docs/paired-devices.md) for cue counting, recovery timing and file handling.
 
@@ -89,6 +89,10 @@ With a pair selected in Settings, open **Generator**. Choose **Every third strok
 Connect both devices in **Settings**, open **Session studio** and choose **Start both devices**. The first start requires confirmation. PulseDeck uploads the two motor scripts separately, verifies both are paused with looping off, sets both sync offsets to zero and requests playback at the same timestamp. The computer sends the valve requests. Keep PulseDeck open.
 
 Use **Pause both** before dragging the playhead. **Resume both** uses that time after rechecking both loaded scripts. **Stop session**, **Stop both** and `Esc` end the run. Changing a project or switching to Manual Drive requires stopping first. Media Center remains a single-device player.
+
+In paired **Manual Drive**, choose **Rate this pairing** during or after a run. Save a 1–10 synchrony score and record resistance separately. The comparison shows your confirmed settings and the timing of valve requests. Ratings stay on this PC and never change the controls.
+
+Expand **Timing check** in paired Session Studio for idle response times and the last six playback checks. A slow response and a gap between script clocks are separate conditions.
 
 **Hardware timing is unverified.** The clock difference shown in Studio compares the two reported script times. Physical position and pressure are unavailable. Network delays can cause missed cues or prevent a software stop. Test without body contact and keep both physical controls within reach. See [paired playback and timing limits](docs/paired-devices.md#live-session-studio) for details.
 

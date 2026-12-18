@@ -22,9 +22,12 @@ import {
   Upload,
 } from 'lucide-react'
 import { clock, shapes, uid, type Shape } from './engine.ts'
+import { maxClockDifferenceMs, maxClockReplyMs, type PairState } from './paired.ts'
 import { pulseTiming, strokeName, ruleLabel, type Stroke } from './glide.ts'
 import {
   pairFrame,
+  travelOpenMs,
+  travelGapMs,
   pairPromptsFor,
   blankStep,
   type PairProject,
@@ -420,6 +423,12 @@ export function PairGenerator({ d }: Props) {
             independent motor setting. The default is 15% or the lower configured limit.
           </p>
           <p>
+            Try “more suction on the way up, less suction on the way down”. Up means increasing
+            Ultra position. Swap the two directions to reverse the valves. Wide travel requests
+            Stroke − going up and Stroke + going down, for up to {travelOpenMs} ms each. The plan
+            leaves at least {travelGapMs} ms closed before a turn. Pressure is not measured.
+          </p>
+          <p>
             Try more suction at the top, less suction at the bottom, or Stroke − every third stroke.
             Each selected endpoint is counted separately from the beginning of each phase. Base
             means 0%. Openings default to 300 ms. Only complete openings fit.
@@ -526,12 +535,24 @@ function PhaseEditor({ d }: Props) {
     steps.splice(i + offset, 0, s)
     q.edit({ ...p, steps }, i + offset)
   }
-  const valveModes = ['Closed', 'Endpoints', 'Timed group'] as const
-  const mode = v ? 'Timed group' : s.top === 'off' && s.bottom === 'off' ? 'Closed' : 'Endpoints'
+  const valveModes = ['Closed', 'Endpoints', 'Travel direction', 'Timed group'] as const
+  const mode = v
+    ? 'Timed group'
+    : s.follow
+      ? 'Travel direction'
+      : s.top === 'off' && s.bottom === 'off'
+        ? 'Closed'
+        : 'Endpoints'
   const dirs: Direction[] = ['off', 'minus', 'plus']
   const timing = v && pulseTiming(s.secs, v)
   function motor(shape: Shape, ultra: boolean) {
-    const clear = { valve: undefined, top: 'off' as const, bottom: 'off' as const, base: false }
+    const clear = {
+      follow: undefined,
+      valve: undefined,
+      top: 'off' as const,
+      bottom: 'off' as const,
+      base: false,
+    }
     set(
       ultra
         ? {
@@ -539,7 +560,9 @@ function PhaseEditor({ d }: Props) {
             dip: undefined,
             recovery: undefined,
             speed: s.speed || Math.max(p.floor ?? 1, Math.min(20, d.pair.limits.ultra.speed)),
-            ...(shape === 'Break' ? { top: 'off', bottom: 'off', base: false } : {}),
+            ...(shape === 'Break'
+              ? { top: 'off', bottom: 'off', base: false, follow: undefined }
+              : {}),
           }
         : {
             glideShape: shape,
@@ -637,8 +660,10 @@ function PhaseEditor({ d }: Props) {
           options={valveModes}
           set={(choice) =>
             set({
-              top: choice === 'Endpoints' ? 'minus' : 'off',
-              bottom: 'off',
+              top: choice === 'Endpoints' || choice === 'Travel direction' ? 'minus' : 'off',
+              bottom: choice === 'Travel direction' ? 'plus' : 'off',
+              follow: choice === 'Travel direction' || undefined,
+              openMs: choice === 'Travel direction' ? travelOpenMs : s.follow ? 300 : s.openMs,
               base: false,
               valve:
                 choice === 'Timed group'
@@ -648,18 +673,31 @@ function PhaseEditor({ d }: Props) {
           }
         />
       </div>
-      {mode === 'Endpoints' && (
+      {(mode === 'Endpoints' || s.follow) && (
         <>
           <div className="pp-fields">
-            <Choice name="At top" options={dirs} value={s.top} set={(top) => set({ top })} />
             <Choice
-              name="At bottom"
+              name={s.follow ? 'Going up' : 'At top'}
+              options={dirs}
+              value={s.top}
+              set={(top) =>
+                set({ top, follow: top === 'off' && s.bottom === 'off' ? undefined : s.follow })
+              }
+            />
+            <Choice
+              name={s.follow ? 'Going down' : 'At bottom'}
               options={dirs}
               value={s.bottom}
-              set={(bottom) => set({ bottom, base: false })}
+              set={(bottom) =>
+                set({
+                  bottom,
+                  base: false,
+                  follow: bottom === 'off' && s.top === 'off' ? undefined : s.follow,
+                })
+              }
             />
             <NumberBox
-              name="Every N arrivals"
+              name={s.follow ? 'Every N moves' : 'Every N arrivals'}
               min={1}
               max={1000}
               value={s.every}
@@ -667,7 +705,7 @@ function PhaseEditor({ d }: Props) {
               set={(every) => set({ every })}
             />
             <NumberBox
-              name="Open for"
+              name={s.follow ? 'Max opening' : 'Open for'}
               min={1}
               max={1000}
               unit="ms"
@@ -676,8 +714,18 @@ function PhaseEditor({ d }: Props) {
             />
           </div>
           <small>
-            Count each endpoint independently in this phase. Top is {s.high}%,{' '}
-            {s.base ? 'absolute base is 0%' : 'bottom is ' + s.low + '%'}.{' '}
+            {s.follow ? (
+              <>
+                Up moves toward {s.high}%, down toward {s.low}%. The plan leaves at least{' '}
+                {travelGapMs} ms closed before each turn. Each direction counts separately. Pressure
+                is not measured.
+              </>
+            ) : (
+              <>
+                Count each endpoint independently in this phase. Top is {s.high}%,{' '}
+                {s.base ? 'absolute base is 0%' : 'bottom is ' + s.low + '%'}.
+              </>
+            )}{' '}
             {s.base && (
               <button className="textbtn" onClick={() => set({ base: false })}>
                 Use bottom
@@ -766,6 +814,79 @@ function Transfer({ d }: Props) {
         Import
       </button>
     </>
+  )
+}
+function TimingCheck({ state }: { state: PairState }) {
+  const { idleReplies, readings, lastCounts } = state
+  const last = readings.at(-1)
+  const time = (n?: number) => (n === undefined ? '—' : n + ' ms')
+  const latest = (m: 'ultra' | 'glide') => (last ? last[m] : idleReplies[m].at(-1))
+  const idle = (m: 'ultra' | 'glide') =>
+    idleReplies[m].length ? idleReplies[m].join(' → ') + ' ms' : 'Waiting…'
+  return (
+    <details
+      className="pp-timing"
+      key={last?.problem ? 'stopped' : 'ok'}
+      open={last?.problem ? true : undefined}
+    >
+      <summary>
+        <b>Timing check</b>
+        <span>
+          {last ? (state.studio ? 'Live replies' : 'Last run') : 'Idle replies'} · Ultra{' '}
+          {time(latest('ultra'))} · Glide {time(latest('glide'))}
+        </span>
+      </summary>
+      <div className="pp-readings">
+        <small>
+          Idle round trips · Last five replies, oldest first. Updated automatically about every 3.5
+          seconds while idle. No motion required.
+        </small>
+        <div className="pp-idle">
+          <span>AI Ultra · {idle('ultra')}</span>
+          <span>VacuGlide 2 · {idle('glide')}</span>
+        </div>
+        {last && (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>Script time ≈</th>
+                  <th>Ultra reply</th>
+                  <th>Glide reply</th>
+                  <th>Estimated lead</th>
+                </tr>
+              </thead>
+              <tbody>
+                {readings.map((r, i) => (
+                  <tr key={i} className={r.problem ? 'pp-slow' : ''}>
+                    <td>{ms(r.at)}</td>
+                    <td>{time(r.ultra)}</td>
+                    <td>{time(r.glide)}</td>
+                    <td>
+                      {r.difference === undefined
+                        ? 'Unavailable'
+                        : r.difference === 0
+                          ? 'Even'
+                          : (r.difference > 0 ? 'Ultra ' : 'Glide ') + time(Math.abs(r.difference))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {lastCounts && (
+              <small>
+                Valve requests · {lastCounts.sent} sent · {lastCounts.skipped} skipped ·{' '}
+                {lastCounts.uncertain} skipped for uncertain timing
+              </small>
+            )}
+          </>
+        )}
+        <small>
+          Playback stops if either reply exceeds {maxClockReplyMs} ms or the estimated script gap
+          exceeds {maxClockDifferenceMs} ms. Idle checks measure response times only.
+        </small>
+      </div>
+    </details>
   )
 }
 export function PairStudio({ d }: Props) {
@@ -944,6 +1065,7 @@ export function PairStudio({ d }: Props) {
             </div>
           </div>
         )}
+        {d.pair.state && <TimingCheck state={d.pair.state} />}
         {!d.pair.studioBusy && (
           <div className="row wrap">
             <button
