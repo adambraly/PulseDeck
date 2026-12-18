@@ -268,7 +268,17 @@ export function useDeck() {
   const mediaLocked = mediaPlaying || busy || !!warning || playlist.loading || pair.engaged
   const deviceLocked = !!owner || busy || !!warning || playlist.loading || pair.engaged
   const liveSeek = !device || !pump
-  const go = (next: number) => navigate(next)
+  const [pairSetup, setPairSetup] = useState(false)
+  const canOpenPair = pair.canLink && !deviceLocked
+  const go = (next: number) => {
+    setPairSetup(false)
+    navigate(next)
+  }
+  const openPairSetup = () => {
+    if (!canOpenPair) return
+    setPairSetup(true)
+    navigate(5)
+  }
   const mark = (b: boolean) => {
     u.busy = b
     setBusy(b)
@@ -814,6 +824,9 @@ export function useDeck() {
   return {
     page,
     go,
+    pairSetup,
+    canOpenPair,
+    openPairSetup,
     plan,
     data,
     patch,

@@ -2,7 +2,9 @@
 
 [Back to PulseDeck](../README.md#paired-mode)
 
-Choose **Settings → Pair two devices** with AI Ultra or VacuGlide 2 selected. Use **Manual Drive** to control two devices together or **Generator → Timing preview** to check a proposed pattern. **Session studio** and **Library** use paired projects while this selection is active. You can try both screens without credentials. With both devices disconnected, choose **Try in simulation** and then **Simulate both**. After stopping, choose **Settings → Back to one device** to leave paired simulation.
+Choose **Pair two devices** at the top of **Settings** or in the device menu beside **Stop**. Use **Manual Drive** to control two devices together or **Generator → Timing preview** to check a proposed pattern. **Session studio** and **Library** use paired projects while this selection is active. You can try both screens without credentials. With both devices disconnected, choose **Try in simulation** and then **Simulate both**. After stopping, choose **Settings → Back to one device** to leave paired simulation.
+
+[![Pair two devices at the top of Device connection with both tokens saved](screenshots/pair-shortcut.png)](screenshots/pair-shortcut.png)
 
 [![Both devices in Manual Drive](screenshots/paired-drive.png)](screenshots/paired-drive.png)
 
@@ -14,7 +16,7 @@ Choose **Settings → Pair two devices** with AI Ultra or VacuGlide 2 selected. 
 
 ## Connect, adjust and stop
 
-1. Open **Settings** directly or choose **Manage connections** beside **Stop**. Select AI Ultra or VacuGlide 2, then choose **Pair two devices**. An idle connection to either model can stay open while you add the other.
+1. Choose **Pair two devices**. The shortcut also appears on the idle AI Ultra or VacuGlide 2 Dashboard when both tokens are saved. An idle connection to either model can stay open while you add the other.
 2. Check each card for a saved token and enter any missing tokens. **Remember new tokens** is optional and uses Windows encryption after both devices pass connection checks. Existing tokens can be replaced in single-device Settings. Choose **Connect pair** to open Manual Drive with both motors idle.
 3. Select the two speeds independently. For Ultra travel, drag the endpoints or choose **Low**, **Middle**, **High** or **Full** within the permitted range. **Shared timer** starts off. Its maximum is the shorter of five minutes and the two session limits.
 4. Choose **Start both**. PulseDeck checks both button feeds, idle states and closed VacuGlide valves before sending the two commands. The first paired start needs its own approval. An approval for one device cannot authorize a pair.

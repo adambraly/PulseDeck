@@ -2718,6 +2718,98 @@ main:has(.player.fullscreen) {
 .connection-state.lost {
   color: #ffad83;
 }
+.pair-shortcut {
+  width: 100%;
+  padding: 12px 19px;
+  justify-content: flex-start;
+  gap: 19px;
+  border: 1px solid #34766d;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse 220px 105px at 6% 45%, #34d4bf22, transparent),
+    linear-gradient(105deg, #132b2a, #152422 62%, #173634);
+}
+.pair-shortcut:hover:not(:disabled) {
+  border-color: #65ddca;
+  background-color: #163832;
+}
+.pair-shortcut:disabled {
+  opacity: 0.76;
+}
+.pair-shortcut-art {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pair-shortcut-art .device-photo {
+  width: 46px;
+  height: 54px;
+  display: block;
+}
+.pair-shortcut-art span {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  border: 1px solid #73e7cf55;
+  color: #80ecd4;
+  background: #174540;
+}
+.pair-shortcut-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.pair-shortcut-copy strong {
+  font:
+    750 18px Manrope,
+    Inter,
+    sans-serif;
+  letter-spacing: -0.03em;
+}
+.pair-shortcut-copy small {
+  font-size: 12.5px;
+  color: #b0dcd3;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.pair-shortcut-copy small span {
+  margin: 0 3px;
+  color: #72d8c7;
+}
+.pair-shortcut-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  margin-left: auto;
+  color: #072421;
+  background: #72e1ca;
+  padding: 12px 17px;
+  border-radius: 9px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.pair-shortcut:hover:not(:disabled) .pair-shortcut-action {
+  background: #9ef6e2;
+}
+@media (max-width: 1090px) {
+  .pair-shortcut {
+    gap: 12px;
+    padding: 10px 14px;
+  }
+  .pair-shortcut-art .device-photo {
+    width: 36px;
+    height: 48px;
+  }
+  .pair-shortcut-action {
+    padding: 11px 12px;
+  }
+  .pair-shortcut-copy small {
+    font-size: 12px;
+  }
+}
 .device-choices {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

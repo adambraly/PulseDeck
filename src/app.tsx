@@ -37,15 +37,10 @@ import { DeviceMenu, deviceAttention } from './DeviceMenu.tsx'
 import { PairGenerator, PairStudio, PairLibrary, PairPromptDialog } from './PairWorkspace.tsx'
 import { PairedMode, PairOverview, PairSetup, PairLimitsPanel } from './PairedMode.tsx'
 function Preferences({ d }: { d: Deck }) {
-  const [setup, setSetup] = React.useState(false)
-  const paired = setup || d.pair.engaged
+  const paired = d.pairSetup || d.pair.engaged
   return (
     <div className="stack">
-      {paired ? (
-        <PairSetup d={d} back={() => setSetup(false)} />
-      ) : (
-        <DeviceConnection d={d} setup={() => setSetup(true)} />
-      )}
+      {paired ? <PairSetup d={d} back={() => d.go(5)} /> : <DeviceConnection d={d} />}
       <div className="split equal">
         {paired ? (
           <PairLimitsPanel d={d} />
@@ -172,7 +167,7 @@ function App() {
   const screen = useRef<HTMLElement>(null)
   React.useEffect(() => {
     if (screen.current) screen.current.scrollTop = 0
-  }, [current, current === 3 ? d.playlist.item?.url : null])
+  }, [current, d.pairSetup, current === 3 ? d.playlist.item?.url : null])
   if (!d.ready)
     return (
       <div className="loading">

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  ArrowRight,
   Link2,
   Check,
   KeyRound,
@@ -197,7 +198,57 @@ function TokenPanel({ d, stored }: { d: Deck; stored: boolean }) {
   )
 }
 
-export function DeviceConnection({ d, setup }: { d: Deck; setup: () => void }) {
+export function PairShortcut({ d }: { d: Deck }) {
+  const connected = d.device?.model
+  const missing = (['ultra', 'glide'] as const).filter(
+    (model) => model !== connected && !d.remembered.includes(model),
+  )
+  const detail =
+    connected === 'pump'
+      ? 'Disconnect VacuPump first'
+      : d.owner
+        ? 'Stop playback to pair'
+        : !d.canOpenPair
+          ? 'Finish the current operation first'
+          : connected
+            ? connected === 'ultra'
+              ? 'Add VacuGlide 2'
+              : 'Add AI Ultra'
+            : !missing.length
+              ? 'Both tokens saved'
+              : missing.length === 1
+                ? 'One token saved'
+                : 'Try in simulation or connect both'
+  return (
+    <button
+      type="button"
+      className="pair-shortcut"
+      aria-label="Pair two devices"
+      aria-describedby="pair-shortcut-detail"
+      disabled={!d.canOpenPair}
+      onClick={d.openPairSetup}
+    >
+      <span className="pair-shortcut-art" aria-hidden="true">
+        <DeviceArt model="ultra" />
+        <span>
+          <Link2 size={17} />
+        </span>
+        <DeviceArt model="glide" />
+      </span>
+      <span className="pair-shortcut-copy">
+        <strong>Pair two devices</strong>
+        <small id="pair-shortcut-detail">
+          AI Ultra + VacuGlide 2 <span>·</span> {detail}
+        </small>
+      </span>
+      <span className="pair-shortcut-action">
+        Set up pair <ArrowRight size={16} />
+      </span>
+    </button>
+  )
+}
+
+export function DeviceConnection({ d }: { d: Deck }) {
   const dev = d.device
   const stored = d.remembered.includes(d.model)
   const lost = dev?.mode === 'UNREACHABLE'
@@ -213,6 +264,7 @@ export function DeviceConnection({ d, setup }: { d: Deck; setup: () => void }) {
           {lost ? 'Connection lost' : dev ? 'Connected' : 'Not connected'}
         </span>
       </div>
+      <PairShortcut d={d} />
       <div className="device-choices" role="group" aria-label="Device model">
         {(Object.keys(models) as Model[]).map((m) => {
           const selected = m === d.model
@@ -263,12 +315,6 @@ export function DeviceConnection({ d, setup }: { d: Deck; setup: () => void }) {
             ? 'Stop playback or finish the current operation to connect.'
             : 'Enable online mode on your device before connecting.'}
         </small>
-      )}
-      {!d.pump && (
-        <button className="textbtn fit" disabled={!d.pair.canLink} onClick={setup}>
-          <Link2 size={15} />
-          Pair two devices
-        </button>
       )}
       <div className="info">
         <ShieldCheck />

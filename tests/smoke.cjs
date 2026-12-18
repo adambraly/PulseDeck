@@ -996,6 +996,10 @@ async function pairChecks() {
   await menu.click()
   assert.equal(await header.locator('.menu-device').count(), 3)
   await snap('pair-menu')
+  await header.getByRole('button', { name: 'Pair two devices', exact: true }).click()
+  await win.locator('.pair-setup').waitFor()
+  await tap('Back to one device')
+  await menu.click()
   await tap('Manage connections')
   await win.locator('.connection-panel').waitFor()
   assert.equal(await win.locator('aside').getByText('Paired Mode', { exact: true }).count(), 0)
@@ -1244,7 +1248,24 @@ async function pairChecks() {
   assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), beforeLink)
   await win.reload()
   await win.locator('.hero h2').waitFor()
-  await tap('Settings')
+  await win.locator('.dash .pair-shortcut').waitFor()
+  await tap('Pair two devices')
+  await win.locator('.pair-setup').waitFor()
+  await tap('Back to one device')
+  await win
+    .locator('.connection-panel .pair-shortcut')
+    .getByText(/Both tokens saved/)
+    .waitFor()
+  await snap('saved-pair-shortcut')
+  assert.ok(
+    await win
+      .locator('.pair-shortcut')
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          document.querySelector('.device-choices').getBoundingClientRect().top,
+      ),
+  )
   await tap('Pair two devices')
   await tap('Try in simulation')
   await tap('Library')

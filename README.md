@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.15.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live manual control and lets you design, simulate and save two-device projects.
+**PulseDeck 1.15.1** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live manual control and lets you design, simulate and save two-device projects.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -68,7 +68,7 @@ Use **Session controls** to set standalone playback and Manual Drive limits. Med
 
 Control one **AI Ultra** and one **VacuGlide 2** together. VacuPump uses a separate pressure interface and runs on its own.
 
-1. In **Settings**, select AI Ultra or VacuGlide 2 and choose **Pair two devices**. The sidebar stays the same. Manual Drive adapts to your selection.
+1. Choose **Pair two devices** at the top of **Settings** or from the device menu beside **Stop**. When both tokens are saved, the idle AI Ultra and VacuGlide 2 Dashboard also shows this shortcut. Opening setup leaves both devices idle.
 2. To try it without hardware, choose **Try in simulation**. Manual Drive opens with both controls. Choose **Simulate both**, adjust either speed and try holding **Stroke −** or **Stroke +**. Release the button to close the valve. After stopping, choose **Settings → Back to one device** to leave the simulation.
 3. For live use, review the [hardware checks](docs/paired-devices.md) first. Put both devices online and confirm the limits in Settings. PulseDeck reuses saved tokens and can keep an idle connection to either model. Enter any missing tokens and choose **Connect pair**. Both motors stay idle.
 4. In **Manual Drive**, choose travel, speeds and an optional **Shared timer**. **Start both** requests motion after confirmation. The two commands travel separately, so actual starts can differ.

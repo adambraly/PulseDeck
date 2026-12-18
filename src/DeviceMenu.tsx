@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ArrowRight, Layers, Settings2 } from 'lucide-react'
+import { ChevronDown, ArrowRight, Layers, Link2, Settings2 } from 'lucide-react'
 import type { Deck } from './useDeck.ts'
 import { models, type Model } from './engine.ts'
 import { offline, motorMoving } from './paired.ts'
@@ -102,7 +102,9 @@ export function DeviceMenu({ d }: { d: Deck }) {
             e.preventDefault()
             setOpen(true)
             requestAnimationFrame(() =>
-              root.current?.querySelector<HTMLButtonElement>('.menu-action')?.focus(),
+              root.current
+                ?.querySelector<HTMLButtonElement>('.menu-action:not(:disabled)')
+                ?.focus(),
             )
           }
         }}
@@ -156,6 +158,21 @@ export function DeviceMenu({ d }: { d: Deck }) {
               </div>
             )
           })}
+          {!paired && !d.pairSetup && (
+            <button
+              className="menu-action"
+              disabled={!d.canOpenPair}
+              onClick={() => {
+                setOpen(false)
+                d.openPairSetup()
+              }}
+            >
+              <Link2 size={16} />
+              Pair two devices
+              <span className="spacer" />
+              <ArrowRight size={14} />
+            </button>
+          )}
           {paired && (
             <button className="menu-action" onClick={() => go(6)}>
               <Layers size={16} />
