@@ -72,7 +72,8 @@ export const clockRetryMs = 500
 export const maxClockReplyMs = 1000
 export const maxClockDifferenceMs = 250
 export type PairReading = {
-  retry?: { waiting: PairModel[]; used: boolean; elapsed: number }
+  retry?: { original: Partial<Record<PairModel, number>>; elapsed: number }
+  noisy?: boolean
   timedOut?: boolean
   at: number
   ultra?: number

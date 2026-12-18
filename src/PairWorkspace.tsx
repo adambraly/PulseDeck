@@ -23,7 +23,6 @@ import {
 } from 'lucide-react'
 import { clock, shapes, uid, type Shape } from './engine.ts'
 import {
-  clockRetryMs,
   maxClockDifferenceMs,
   maxClockReplyMs,
   type PairReading,
@@ -875,20 +874,21 @@ function TimingCheck({ state }: { state: PairState }) {
                     <td>{reply(r, 'ultra')}</td>
                     <td>{reply(r, 'glide')}</td>
                     <td>
-                      {r.problem ? 'Stopped' : r.retry ? 'Recovered' : 'OK'}
+                      {r.noisy
+                        ? 'Timing uncertain'
+                        : r.problem
+                          ? 'Stopped'
+                          : r.retry
+                            ? 'Recovered'
+                            : 'OK'}
                       {r.retry && (
                         <>
                           {' '}
                           · {time(r.retry.elapsed)}
                           <br />
                           <small>
-                            Waited for{' '}
-                            {r.retry.waiting.length === 2
-                              ? 'both'
-                              : r.retry.waiting[0] === 'ultra'
-                                ? 'Ultra'
-                                : 'Glide'}
-                            {!r.problem && (r.retry.used ? ' · retry' : ' · first replies')}
+                            First check · Ultra {time(r.retry.original.ultra)} · Glide{' '}
+                            {time(r.retry.original.glide)}
                           </small>
                         </>
                       )}
@@ -913,9 +913,10 @@ function TimingCheck({ state }: { state: PairState }) {
           </>
         )}
         <small>
-          After {clockRetryMs} ms, PulseDeck checks both clocks once more. Both checks share a{' '}
-          {maxClockReplyMs} ms deadline. Playback stops if neither check finishes in time or the
-          estimated gap exceeds {maxClockDifferenceMs} ms.
+          A slow or uncertain reading triggers one fresh check. Only the fresh replies count after
+          that. Both attempts share a {maxClockReplyMs} ms deadline. A dash means the first reply
+          was still missing. Playback stops if timing stays uncertain or the gap exceeds{' '}
+          {maxClockDifferenceMs} ms.
         </small>
       </div>
     </details>

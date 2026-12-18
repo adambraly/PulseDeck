@@ -1177,13 +1177,14 @@ async function pairChecks() {
         else throw Error('Unexpected command')
       }
       if (
-        test.slowUltra &&
-        model === 'ultra' &&
+        test.clockReplies?.[model]?.length &&
         route === 'state' &&
         s.operationalMode === 'SYNC_SCRIPT_PLAYING'
       ) {
-        test.slowUltra = false
-        await new Promise((resolve) => setTimeout(resolve, 1300))
+        const delay = test.clockReplies[model].shift()
+        const sampled = performance.now() - s.reference + (delay === 568 ? 22 : delay / 2)
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        return Response.json({ ...s, syncScriptCurrentTime: Math.round(sampled) })
       }
       if (
         test.delay &&
@@ -1332,7 +1333,7 @@ async function pairChecks() {
   await tap('Start both devices')
   await button('Pause both').waitFor()
   await app.evaluate(() => {
-    globalThis.dualTest.slowUltra = true
+    globalThis.dualTest.clockReplies = { ultra: [568, 160], glide: [33, 35] }
   })
   await win
     .locator('.pp-timing summary')
@@ -1342,7 +1343,7 @@ async function pairChecks() {
   await win.locator('.pp-timing summary').click()
   await win
     .locator('.pp-timing')
-    .getByText(/Waited for Ultra · retry/)
+    .getByText(/First check · Ultra 5\d\d ms · Glide \d+ ms/)
     .waitFor()
   await win.locator('.pp-readings').scrollIntoViewIfNeeded()
   await snap('timing-recovered')

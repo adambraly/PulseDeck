@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Controller } from '../desktop/controller.ts'
-import { PairController, clockDelay } from '../desktop/pair.ts'
+import { PairController, clockDelay, clockEstimate } from '../desktop/pair.ts'
 import { defaults } from '../src/engine.ts'
 import { savedRating, matchPair, pairLimits, pairCommands, initialPair } from '../src/paired.ts'
 import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
@@ -425,8 +425,8 @@ for (const [delay, lead] of [
       const s = pair.snapshot()
       const check = s.readings[0]
       assert.equal(s.phase, 'running')
-      assert.deepEqual(check.retry.waiting, ['ultra'])
-      assert.equal(check.retry.used, true)
+      assert.equal(check.retry.original.ultra, undefined)
+      assert.ok(check.retry.original.glide < 500)
       assert.ok(check.retry.elapsed >= 490 && check.retry.elapsed < 1000)
       assert.equal(s.lastCounts.recovered, 1)
       assert.ok(Math.abs(check.difference + lead) < 25)
@@ -446,17 +446,118 @@ for (const [delay, lead] of [
     },
   )
 }
-test('A first round returning just after retry can still finish within the deadline', async (t) => {
-  const { pair, connect, requests } = delayedClocks(t, { ultra: [610, 850], glide: [33, 10] })
+test('A 568 ms Ultra reply and 33 ms Glide reply cannot establish the apparent 262 ms lead', () => {
+  const ultra = { ms: 10022, mid: 284, latency: 284 }
+  const glide = { ms: 10017, mid: 17, latency: 16.5 }
+  assert.deepEqual(clockEstimate(ultra, glide), { difference: -262, noisy: true })
+  assert.deepEqual(clockEstimate(glide, ultra), { difference: 262, noisy: true })
+  assert.equal(clockEstimate({ ...ultra, latency: 120 }, { ...glide, latency: 130 }).noisy, true)
+  assert.equal(clockEstimate({ ...ultra, latency: 15 }, glide).noisy, false)
+  const edge = { ms: 10251, mid: 17.5, latency: 16.5 }
+  const reference = { ms: 10000, mid: 17, latency: 16.5 }
+  assert.equal(clockEstimate(edge, reference).difference, 251)
+  assert.equal(clockEstimate(reference, edge).difference, -251)
+})
+for (const side of ['ultra', 'glide']) {
+  test(
+    'A late ' + side + ' reading cannot beat a fresh pair or corrupt the next cue',
+    async (t) => {
+      const { pair, connect, requests, log, states } = delayedClocks(
+        t,
+        {
+          ultra: [side === 'ultra' ? 568 : 33, 170],
+          glide: [side === 'glide' ? 568 : 33, 48],
+        },
+        (m, i, state) => {
+          if (i === 0 && m === side) state.syncScriptCurrentTime -= 262
+        },
+      )
+      await connect()
+      const p = program()
+      p.events = [
+        { side: 'minus', start: 610, end: 920 },
+        { side: 'plus', start: 950, end: 1280 },
+      ]
+      await pair.playStudio(p, 0, false, permit)
+      const s = pair.snapshot()
+      const r = s.readings[0]
+      assert.equal(s.phase, 'running')
+      assert.ok(r.retry.original[side] >= 500)
+      assert.ok(r.ultra < 300 && r.glide < 200)
+      assert.ok(Math.abs(r.difference) < 35)
+      assert.equal(s.ultra.temp, 21)
+      assert.equal(s.glide.temp, 21)
+      assert.equal(s.lastCounts.recovered, 1)
+      assert.equal(s.lastCounts.uncertain, 1)
+      assert.equal(requests.ultra.length, 2)
+      assert.equal(requests.glide.length, 2)
+      await wait(385)
+      assert.ok(!log.includes('glide/valve/stroke-minus'))
+      assert.ok(states.glide.strokePlusValve)
+      await pair.stop()
+    },
+  )
+}
+test('The fresh pair must pass even if the original came back inside one second', async (t) => {
+  const { pair, connect, requests, states } = delayedClocks(t, {
+    ultra: [610, 850],
+    glide: [33, 10],
+  })
+  await connect()
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /within 1000 ms/)
+  const s = pair.snapshot()
+  assert.equal(s.phase, 'idle')
+  assert.ok(s.readings[0].retry.original.ultra >= 500)
+  assert.equal(s.readings[0].ultra, undefined)
+  assert.equal(s.readings[0].difference, undefined)
+  assert.equal(s.lastCounts.recovered, 0)
+  assert.equal(requests.ultra.length, 2)
+  assert.ok(requests.ultra[1].aborted)
+  assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
+})
+test('Two moderately delayed replies trigger one recheck even before the 500 ms timeout', async (t) => {
+  const { pair, connect, requests } = delayedClocks(t, { ultra: [290, 25], glide: [280, 28] })
   await connect()
   await pair.playStudio({ ...program(), events: [] }, 0, false, permit)
   const s = pair.snapshot()
-  assert.equal(s.readings[0].retry.used, false)
-  assert.equal(s.ultra.temp, 20)
-  assert.equal(s.glide.temp, 20)
+  assert.equal(s.lastCounts.recovered, 1)
+  assert.ok(s.readings[0].retry.original.ultra < 500)
+  assert.ok(s.readings[0].retry.original.glide < 500)
   assert.equal(requests.ultra.length, 2)
-  assert.ok(requests.ultra[1].aborted)
   await pair.stop()
+})
+test('Uncertain timing on both rounds stops without reporting false drift', async (t) => {
+  const { pair, connect, requests, states } = delayedClocks(t, {
+    ultra: [290, 290],
+    glide: [270, 280],
+  })
+  await connect()
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /too slow to estimate/)
+  const s = pair.snapshot()
+  assert.equal(s.readings[0].noisy, true)
+  assert.equal(s.readings[0].difference, undefined)
+  assert.equal(s.lastCounts.recovered, 0)
+  assert.equal(s.phase, 'idle')
+  for (const m of ['ultra', 'glide']) {
+    assert.equal(requests[m].length, 2)
+    assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
+  }
+})
+test('A misleading in-limit first estimate cannot hide a real gap on the fresh check', async (t) => {
+  const { pair, connect, requests } = delayedClocks(
+    t,
+    { ultra: [521, 165], glide: [31, 42] },
+    (m, i, state) => {
+      if (m === 'glide') state.syncScriptCurrentTime += i === 0 ? 238 : 320
+    },
+  )
+  await connect()
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /clocks differ/)
+  const s = pair.snapshot()
+  assert.equal(s.phase, 'idle')
+  assert.equal(s.lastCounts.recovered, 0)
+  assert.ok(s.readings[0].difference < -250)
+  assert.equal(requests.ultra.length, 2)
 })
 test('Missing replies on opposite devices cannot be mixed across rounds or extend the deadline', async (t) => {
   const { pair, connect, requests, states } = delayedClocks(t, {
@@ -468,8 +569,10 @@ test('Missing replies on opposite devices cannot be mixed across rounds or exten
   const s = pair.snapshot()
   assert.ok(pair.idle)
   assert.equal(s.readings[0].timedOut, true)
-  assert.equal(s.readings[0].ultra, undefined)
-  assert.ok(s.readings[0].glide < 500)
+  assert.equal(s.readings[0].glide, undefined)
+  assert.ok(s.readings[0].ultra < 500)
+  assert.equal(s.readings[0].retry.original.ultra, undefined)
+  assert.ok(s.readings[0].retry.original.glide < 500)
   assert.ok(s.readings[0].retry.elapsed >= 980 && s.readings[0].retry.elapsed < 1250)
   for (const m of ['glide', 'ultra']) {
     assert.equal(requests[m].length, 2)

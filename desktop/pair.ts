@@ -35,6 +35,17 @@ export function clockDelay(events: PairProgram['events'], cursor: number, positi
   return 1500
 }
 
+// A clock sampled anywhere during its request can be half a round trip
+// away from the midpoint. The two errors can point in opposite directions.
+type ClockSample = Pick<Awaited<ReturnType<Controller['trackClock']>>, 'ms' | 'mid' | 'latency'>
+export function clockEstimate(ultra: ClockSample, glide: ClockSample) {
+  const delta = ultra.ms - ultra.mid - (glide.ms - glide.mid)
+  // Round the magnitude identically whichever device is ahead.
+  const difference = Math.sign(delta) * Math.round(Math.abs(delta))
+  const uncertainty = ultra.latency + glide.latency
+  return { difference, noisy: uncertainty >= maxClockDifferenceMs }
+}
+
 // All motor operations stay in the main process. A newer stop invalidates
 // every awaiting preflight, start and edit, even before its HTTP replies arrive.
 export class PairController {
@@ -95,9 +106,9 @@ export class PairController {
     const cancel = new AbortController()
     this.clockCheck = cancel
     const original: Partial<Record<PairModel, number>> = {}
-    const round = async (retry: boolean) => {
-      const times: typeof original = retry ? {} : original
-      const samples = await Promise.all(
+    const fresh: typeof original = {}
+    const round = (times: typeof original) =>
+      Promise.all(
         pairModels.map(async (m) => {
           const sent = performance.now()
           try {
@@ -115,11 +126,9 @@ export class PairController {
           }
         }),
       )
-      return { samples, times, retry }
-    }
     const timeout = () => {
       reading.timedOut = true
-      const missing = pairModels.filter((m) => original[m] === undefined)
+      const missing = pairModels.filter((m) => (reading.retry ? fresh : original)[m] === undefined)
       const names = missing.map((m) => models[m]).join(' and ') || 'Device pair'
       return Error(
         names + ' did not return a complete timing check within ' + maxClockReplyMs + ' ms.',
@@ -133,31 +142,38 @@ export class PairController {
           once: true,
         })
         deadline = setTimeout(() => reject(timeout()), maxClockReplyMs)
-        retryTimer = setTimeout(() => {
-          if (ticket !== this.revision || cancel.signal.aborted) return
+        const recheck = () => {
+          if (reading.retry || ticket !== this.revision || cancel.signal.aborted) return
           if (performance.now() - started >= maxClockReplyMs) return reject(timeout())
-          reading.retry = {
-            waiting: pairModels.filter((m) => original[m] === undefined),
-            used: false,
-            elapsed: 0,
-          }
+          clearTimeout(retryTimer)
+          reading.retry = { original: {}, elapsed: 0 }
           r.retrying = true
           this.glide.releasePairPulse()
           this.send()
-          if (!cancel.signal.aborted) void round(true).then(resolve, reject)
-        }, clockRetryMs)
-        void round(false).then(resolve, reject)
+          if (!cancel.signal.aborted) void round(fresh).then(resolve, reject)
+        }
+        retryTimer = setTimeout(recheck, clockRetryMs)
+        void round(original).then((samples) => {
+          // Once we recheck, the original can supply diagnostics only. Its
+          // midpoint estimate cannot win the race or reset the playhead.
+          if (reading.retry || cancel.signal.aborted) return
+          if (
+            performance.now() - started >= clockRetryMs ||
+            clockEstimate(samples[0], samples[1]).noisy
+          ) {
+            recheck()
+          } else resolve(samples)
+        }, reject)
       })
       if (ticket !== this.revision) throw Error('Studio stopped.')
       if (performance.now() - started > maxClockReplyMs) throw timeout()
-      Object.assign(reading, result.times)
-      if (reading.retry) reading.retry.used = result.retry
-      return result.samples
-    } catch (error) {
-      Object.assign(reading, original)
-      throw error
+      return result
     } finally {
-      if (reading.retry) reading.retry.elapsed = Math.round(performance.now() - started)
+      Object.assign(reading, reading.retry ? fresh : original)
+      if (reading.retry) {
+        reading.retry.original = { ...original }
+        reading.retry.elapsed = Math.round(performance.now() - started)
+      }
       clearTimeout(retryTimer)
       clearTimeout(deadline)
       if (this.clockCheck === cancel) this.clockCheck = undefined
@@ -189,9 +205,14 @@ export class PairController {
             maxClockReplyMs +
             ' ms).',
         )
+      const estimate = clockEstimate(ultra, glide)
+      if (estimate.noisy) {
+        reading.noisy = true
+        throw Error('The fresh replies were too slow to estimate the clock gap reliably.')
+      }
       a = ultra.ms + now - ultra.mid
       const b = glide.ms + now - glide.mid
-      reading.difference = Math.round(a - b)
+      reading.difference = estimate.difference
       drift = Math.abs(reading.difference)
       const expected = r.at + now - r.anchor
       check(
