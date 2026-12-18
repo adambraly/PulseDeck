@@ -18,4 +18,8 @@
     <Company>PulseDeck</Company>
     <Description>Independent network timing and paired log comparison for PulseDeck</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../LICENSE;../../THIRD_PARTY_NOTICES.md"
+          Link="%(Filename)%(Extension)" CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
+  </ItemGroup>
 </Project>

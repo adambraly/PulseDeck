@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 
@@ -28,4 +29,27 @@ test('README leads with the app name and the manifest and lockfile agree', () =>
         'Missing file ' + href,
       )
   }
+})
+
+test('Project and helper publish the unmodified PolyForm terms and identify third-party materials', () => {
+  const spdx = 'PolyForm-Noncommercial-1.0.0'
+  assert.equal(JSON.parse(read('package.json')).license, spdx)
+  assert.equal(JSON.parse(read('package-lock.json')).packages[''].license, spdx)
+  // SHA-256 of https://polyformproject.org/licenses/noncommercial/1.0.0.txt
+  assert.equal(
+    createHash('sha256').update(read('LICENSE')).digest('hex'),
+    'ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8',
+  )
+  const notices = read('THIRD_PARTY_NOTICES.md')
+  const readme = read('README.md')
+  for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    assert.ok(readme.includes('](' + file + ')'))
+    assert.ok(read('tools/NetworkCheck/README.md').includes('](../../' + file + ')'))
+  }
+  for (const file of ['src/ultra.webp', 'src/glide.webp', 'src/pump.webp']) {
+    assert.ok(notices.includes(file))
+  }
+  const artwork = [...readme.matchAll(/\((https:\/\/[^()]+\.webp)\)/g)]
+  assert.equal(artwork.length, 3)
+  for (const [, url] of artwork) assert.ok(notices.includes(url))
 })

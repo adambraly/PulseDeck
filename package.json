@@ -3,6 +3,7 @@
   "productName": "PulseDeck",
   "version": "1.17.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "Windows media synchronization and session controls for Autoblow AI Ultra, VacuGlide 2, and VacuPump",
   "main": "dist/main.cjs",

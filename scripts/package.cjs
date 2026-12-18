@@ -10,25 +10,30 @@ execFileSync('dotnet', ['publish', 'tools/NetworkCheck', '-c', 'Release', '-o', 
 })
 const src = path.dirname(require('electron'))
 fs.cpSync(src, directory, { recursive: true, force: true })
+// Electron ships its own MIT license under the same name as the project license.
+fs.copyFileSync(path.join(src, 'LICENSE'), path.join(directory, 'LICENSE-electron.txt'))
+for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md'])
+  fs.copyFileSync(file, path.join(directory, file))
 fs.renameSync(directory + '/electron.exe', directory + '/PulseDeck.exe')
 fs.rmSync(directory + '/resources/default_app.asar', { force: true })
 const app = directory + '/resources/app'
 fs.mkdirSync(app, { recursive: true })
 fs.cpSync('dist', app + '/dist', { recursive: true })
-const { name, productName, version, main } = require('../package.json')
-fs.writeFileSync(app + '/package.json', JSON.stringify({ name, productName, version, main }))
+const { name, productName, version, main, license } = require('../package.json')
+fs.writeFileSync(app + '/package.json', JSON.stringify({ name, productName, version, main, license }))
 fs.copyFileSync('README.md', directory + '/Read me.txt')
 for (const pkg of [
   'react',
   'react-dom',
+  'scheduler',
   'lucide-react',
   '@fontsource-variable/inter',
   '@fontsource-variable/manrope',
 ]) {
   const folder = 'node_modules/' + pkg
   const lic = fs.readdirSync(folder).find((x) => x.startsWith('LICENSE'))
-  if (lic)
-    fs.copyFileSync(folder + '/' + lic, directory + '/LICENSE-' + pkg.split('/').pop() + '.txt')
+  if (!lic) throw new Error('Missing license for ' + pkg)
+  fs.copyFileSync(folder + '/' + lic, directory + '/LICENSE-' + pkg.split('/').pop() + '.txt')
 }
 async function brand() {
   const { NtExecutable, NtExecutableResource, Resource, Data } = await import('resedit')

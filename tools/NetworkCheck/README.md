@@ -53,6 +53,10 @@ Each standalone check creates a timestamped directory under `%APPDATA%\PulseDeck
 
 The utility reads supported timing files under `%APPDATA%\PulseDeck\Timing\` without changing them. It includes replies logged during the check, even if the run began earlier. It never reads device tokens. Reports contain private activity times. Standalone reports stay on this PC until you remove them. Automatic reports rotate with their timing logs. The public network endpoints receive connections from your network. No report data is uploaded.
 
+## License
+
+Network Check is covered by PulseDeck’s [PolyForm Noncommercial License 1.0.0](../../LICENSE). The publish command includes `LICENSE` and [third-party notices](../../THIRD_PARTY_NOTICES.md) beside the executable.
+
 ## Build on Windows
 
 The Windows packaging script builds the utility automatically. You can also build the utility on its own. It requires the .NET 10 SDK to build and the x64 .NET 10 Desktop Runtime to run. From the repository root, run

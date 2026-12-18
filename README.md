@@ -4,7 +4,7 @@
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
-[Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source)
+[Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source) · [License](#license)
 
 ## Safety disclaimer
 
@@ -342,6 +342,12 @@ To include the video playback checks, create a three-second silent test clip wit
 New-Item -ItemType Directory -Force test-output
 ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 3 -an -c:v libvpx-vp9 test-output/clip.webm
 ```
+
+## License
+
+PulseDeck and Network Check are source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify and share the software for noncommercial purposes under those terms. When sharing copies, include the license or [its official URL](https://polyformproject.org/licenses/noncommercial/1.0.0) and pass along any required notices. The license does not require you to publish your modifications.
+
+The project license covers the original PulseDeck software. Third-party artwork, trademarks, dependencies and external services have separate terms. See [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Product artwork
 
