@@ -70,7 +70,7 @@ Open the device menu beside **Stop** to see which devices have saved tokens, whi
 
 Dashboard shows elapsed time, the active controls and a summary of both devices when paired. You can browse without interrupting playback. For single-device runs, switching playback modes checks the new selection and waits for any required confirmation and a verified stop. Canceling leaves the current run alone.
 
-Use **Session controls** to set standalone playback and Manual Drive limits. Media Center has separate motion settings. **Stop** and `Esc` act on the current run even when you are viewing another screen.
+Use **Session controls** to set standalone playback and Manual Drive limits. Media Center has separate motion settings. **Stop** acts on the current run even when you are viewing another screen. In fullscreen, `Esc` returns to the window without interrupting playback.
 
 ## Paired Mode
 
@@ -154,7 +154,7 @@ With AI Ultra and VacuGlide 2 paired, load a video and a matching Ultra script. 
 
 **Original motion** is the default for motion files. It sends the source points for conversion and can use full speed and travel. Dashboard speed, travel and duration limits do not apply to original motion. Choose **Sync timing → Custom media limits** for separate, remembered speed and travel settings. The limited Ultra path simplifies short moves and caps speed. VacuPump retains its pressure safeguards.
 
-Use `F`, the expand button or a double-click on the video to enter or leave fullscreen. `Esc` stops playback and exits fullscreen. Audio starts unmuted at 60%. The volume carries across clips until the app closes. Media Center plays local files in supported codecs and does not accept livestream URLs.
+Use `F`, the expand button or a double-click on the video to enter or leave fullscreen. `Esc` leaves fullscreen without changing playback or the position in the video. In windowed mode, `Esc` stops playback. The onscreen **Stop** or **Stop both** button works in either view. Audio starts unmuted at 60%. The volume carries across clips until the app closes. Media Center plays local files in supported codecs and does not accept livestream URLs.
 
 ## Manual Drive
 
@@ -190,7 +190,7 @@ To request a release, choose **Release & stop**, set the target to zero or press
 | --- | --- |
 | `Space` | Play or pause when a control does not have keyboard focus. |
 | `F` | Toggle video fullscreen. |
-| `Esc` | Request a stop and leave fullscreen. |
+| `Esc` | Exit fullscreen and keep playback unchanged. In windowed mode, request a stop. |
 | `Ctrl + Shift + Space` | Request a global stop while connected. Check Settings for shortcut availability. |
 
 ### What does Confirm live playback mean?
@@ -199,7 +199,7 @@ To request a release, choose **Release & stop**, set the target to zero or press
 
 PulseDeck asks before expanding the approved speed, travel, vacuum or time limits. Paired Mode, an untimed manual run and original or custom media playback have separate approvals. A different valve schedule or a new manual automation preset or direction needs review. Canceling an automation change leaves the motor running with automation off. Enable **Confirm every live start** to request confirmation on every start and resume. Emergency stops never require confirmation.
 
-**AI Ultra pause button in single-device mode** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. Stop and Escape clear the resume point. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
+**AI Ultra pause button in single-device mode** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. Stop and a windowed Escape press clear the resume point. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
 
 Scripted playback uses Autoblow’s cloud service even when the PC and device share a Wi-Fi network. PulseDeck uploads the control script with looping disabled. When the device still has the same script paused and its identifier matches, PulseDeck can reuse that upload. **The nine-day storage period applies to the copy at Autoblow.** Local videos stay on the PC, and saved PulseDeck projects have no nine-day expiration. Manual Drive sends control commands without uploading a session script.
 

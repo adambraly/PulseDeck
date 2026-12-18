@@ -210,10 +210,12 @@ export function StopButton({
   on,
   quiet = false,
   both = false,
+  showShortcut = true,
 }: {
   on: () => void
   quiet?: boolean
   both?: boolean
+  showShortcut?: boolean
 }) {
   return (
     <button
@@ -223,7 +225,7 @@ export function StopButton({
     >
       <Square fill="currentColor" size={13} />
       {both ? 'Stop both' : 'Stop'}
-      <kbd>Esc</kbd>
+      {showShortcut && <kbd>Esc</kbd>}
     </button>
   )
 }

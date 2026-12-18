@@ -428,7 +428,7 @@ function App() {
             Toggle video fullscreen <kbd>F</kbd>
           </div>
           <div className="apart">
-            Stop and exit fullscreen <kbd>Esc</kbd>
+            Exit fullscreen, or stop when windowed <kbd>Esc</kbd>
           </div>
           <div className="apart">
             Global stop while connected <kbd>Ctrl + Shift + Space</kbd>

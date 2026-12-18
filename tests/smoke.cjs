@@ -982,6 +982,39 @@ async function liveChecks() {
   )
 }
 
+// Exercise both the renderer shortcut and Electron's pre-input hardware stop.
+async function escapeFullscreen(video) {
+  const enter = win.getByRole('button', { name: 'Enter fullscreen', exact: true })
+  const status = win.locator('.screen-status .stop')
+  await status.waitFor()
+  assert.equal(await status.locator('kbd').count(), 0)
+  const state = () => video.evaluate((v) => ({ paused: v.paused, time: v.currentTime }))
+  const before = await state()
+  await win.keyboard.down('Escape')
+  try {
+    await enter.waitFor()
+    assert.equal(
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()),
+      false,
+    )
+    // Holding Escape across the transition must not become a second shortcut.
+    await win.keyboard.down('Escape')
+    if (!before.paused) {
+      await win.waitForFunction(
+        (t) => document.querySelector('.media-center video').currentTime > t,
+        before.time,
+        { polling: 20, timeout: 1000 },
+      )
+    }
+    const after = await state()
+    assert.equal(after.paused, before.paused)
+    if (before.paused) assert.equal(after.time, before.time)
+    else assert.ok(after.time > before.time)
+  } finally {
+    await win.keyboard.up('Escape')
+  }
+}
+
 async function pairedVideoChecks(live) {
   await size(1360, 910)
   await click('Media center')
@@ -1090,11 +1123,27 @@ async function pairedVideoChecks(live) {
       ),
       ['SYNC_SCRIPT_PAUSED', 'TARGET_SPEED_PAUSED'],
     )
+  await escapeFullscreen(video)
+  await click('Enter fullscreen')
+  await button('Exit fullscreen').waitFor()
   await click(live ? 'Resume Ultra' : 'Resume sync')
   await button('Pause').waitFor()
   await button(start).waitFor()
   await click(start)
   await button('Stop Glide').waitFor()
+  const writesBeforeExit = live ? await app.evaluate(() => globalThis.dualTest.writes.length) : 0
+  await card.locator('.gm-pin').focus()
+  await escapeFullscreen(video)
+  await button('Stop Glide').waitFor()
+  if (live) {
+    assert.deepEqual(
+      await app.evaluate(() =>
+        Object.values(globalThis.dualTest.states).map((s) => s.operationalMode),
+      ),
+      ['SYNC_SCRIPT_PLAYING', 'TARGET_SPEED_PLAYING'],
+    )
+    assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), writesBeforeExit)
+  }
   await win.keyboard.press('Escape')
   await button(play).waitFor()
   assert.ok(await video.evaluate((v) => v.paused && v.currentTime < 0.1))
@@ -2087,15 +2136,20 @@ async function run() {
     assert.deepEqual(probe.upload[2], { at: 1040, pos: 100 })
     assert.ok(Math.abs(probe.lastTime - 1200) < 70, JSON.stringify(probe))
     assert.equal(probe.calls.filter((x) => x === 'start').length, 3)
+    await sharedBar.focus()
+    await escapeFullscreen(win.locator('.media-center video'))
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.probe.calls.filter((x) => ['stop', 'start'].includes(x))),
+      probe.calls.filter((x) => ['stop', 'start'].includes(x)),
+    )
     await win.keyboard.press('Escape')
-    await win.getByRole('button', { name: 'Enter fullscreen' }).waitFor()
     await win.getByRole('button', { name: 'Start device', exact: true }).waitFor()
     assert.ok(await win.evaluate(() => document.querySelector('video').paused))
     assert.equal(
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()),
       false,
     )
-    console.log('PASS: one seek timeline, preserved timing, sound, fullscreen and Escape stop')
+    console.log('PASS: seek, sound, uninterrupted Escape from fullscreen and windowed Escape stop')
   }
   await click('Dashboard')
   await click('Start device')

@@ -136,10 +136,21 @@ function useFullscreen(available: boolean, playing: boolean, note: Deck['note'])
         .catch(() => notify.current('Could not restore the window.'))
     }
   }, [full])
+  useLayoutEffect(() => {
+    if (!full) return
+    // Consume the key before the window-wide playback shortcuts run.
+    function exitFullscreen(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setRequested(false)
+    }
+    window.addEventListener('keydown', exitFullscreen, true)
+    return () => window.removeEventListener('keydown', exitFullscreen, true)
+  }, [full])
   useEffect(() => {
     if (!available) return
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape') setRequested(false)
       if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
       if (
         document.querySelector('dialog[open]') ||
@@ -278,7 +289,7 @@ export function Media({ d }: { d: Deck }) {
                 {paired ? 'AI Ultra + VacuGlide 2' : models[model]}
               </span>
             )}
-            <StopButton both={paired} on={() => void d.stop()} />
+            <StopButton both={paired} showShortcut={false} on={() => void d.stop()} />
           </div>
         )}
         <div className="movie-body">
@@ -392,7 +403,7 @@ export function Media({ d }: { d: Deck }) {
                     className="icon screen-button"
                     disabled={!canExpand}
                     aria-label={full ? 'Exit fullscreen' : 'Enter fullscreen'}
-                    title={full ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+                    title={full ? 'Exit fullscreen (Esc or F)' : 'Enter fullscreen (F)'}
                     onClick={toggle}
                   >
                     {full ? <Minimize /> : <Maximize />}

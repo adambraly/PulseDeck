@@ -190,7 +190,16 @@ async function init() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.on('before-input-event', (_, input) => {
-    if (input.key === 'Escape' && input.type === 'keyDown' && (controller || pair)) stopNow()
+    // Fullscreen Media Center handles Escape in the renderer. A held key must
+    // not turn into a hardware stop once the window has been restored.
+    if (
+      input.key === 'Escape' &&
+      input.type === 'keyDown' &&
+      !input.isAutoRepeat &&
+      !win.isFullScreen() &&
+      (controller || pair)
+    )
+      stopNow()
   })
   win.webContents.on('render-process-gone', () => void shutdown())
   win.on('unresponsive', stopNow)
