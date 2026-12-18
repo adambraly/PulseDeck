@@ -4,7 +4,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { Controller } from '../desktop/controller.ts'
 import { PairController } from '../desktop/pair.ts'
 import { defaults } from '../src/engine.ts'
-import { pairLimits, pairCommands, initialPair, previewPair, pairExample } from '../src/paired.ts'
+import { pairLimits, pairCommands, initialPair } from '../src/paired.ts'
+import { generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
 
 const limits = pairLimits({ limits: defaults, glideLimits: { ...defaults, speed: 30 } })
 const initial = initialPair(limits)
@@ -113,30 +114,28 @@ test('independent model limits, numeric validation and shared timer', () => {
     assert.throws(() => pairCommands({ ...initial, ...bad }, limits))
 })
 test('paired preview distinguishes physical base, top band, speed and timing conflicts', () => {
-  const result = previewPair(pairExample, limits)
-  assert.equal(result.min, 80)
-  assert.equal(result.max, 100)
-  assert.equal(result.leg, 100)
-  assert.equal(result.upper.side, 'minus')
-  assert.equal(result.lower.side, 'plus')
-  assert.equal(result.glide, undefined)
+  const previewPair = (text, limits) => planPair(generatePair(text, limits).project, limits)
+  const result = previewPair(pairPrompts[1][1], limits)
+  assert.equal(result.spans[0].step.low, 80)
+  assert.equal(result.spans[0].step.high, 100)
+  assert.equal(result.motion[1].at, 100)
+  assert.equal(result.events[0].side, 'minus')
+  assert.equal(result.events[1].side, 'plus')
+  assert.equal(result.spans[0].step.glide, 15)
   assert.match(result.issues.join(' '), /no closure gap/)
   assert.deepEqual(
     previewPair(
       '50% speed top end of the range, when at the top increase suction and when at the bottom decrease suction',
       limits,
-    ),
-    result,
+    ).events,
+    result.events,
   )
   assert.match(
     previewPair('Ultra speed 30%, top end, less suction at the base', limits).issues.join(' '),
     /never reaches/,
   )
-  const wide = previewPair(
-    'Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
-    limits,
-  )
-  assert.equal(wide.leg, 1000)
+  const wide = previewPair(pairPrompts[0][1], limits)
+  assert.equal(wide.motion[1].at, 1000)
   assert.deepEqual(wide.issues, [])
   for (const input of [
     '50% speed upper band never open valves',

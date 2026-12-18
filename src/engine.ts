@@ -69,6 +69,7 @@ export type Device = {
   hotkey: boolean
 }
 export type Saved = {
+  pairedProjects?: import('./pairProject.ts').PairProject[]
   plans: Plan[]
   favorites: string[]
   history: { title: string; ms: number; time: number; live: boolean; model?: Model }[]

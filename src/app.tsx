@@ -34,6 +34,7 @@ import { Generator, Studio, Library } from './studio.tsx'
 
 import { Media } from './Media.tsx'
 import { DeviceMenu, deviceAttention } from './DeviceMenu.tsx'
+import { PairGenerator, PairStudio, PairLibrary, PairPromptDialog } from './PairWorkspace.tsx'
 import { PairedMode, PairOverview, PairSetup, PairLimitsPanel } from './PairedMode.tsx'
 function Preferences({ d }: { d: Deck }) {
   const [setup, setSetup] = React.useState(false)
@@ -162,9 +163,9 @@ function App() {
       >
         <Icon />
         {pages[i]}
-        {((d.owner && d.nowPage === i) || (d.pair.playing && i === 6)) && (
-          <i className="playing-dot" />
-        )}
+        {((d.owner && d.nowPage === i) ||
+          (d.pair.playing && i === 6) ||
+          (d.pairedProject.playing && i === 1)) && <i className="playing-dot" />}
       </button>
     )
   }
@@ -284,14 +285,29 @@ function App() {
               </button>
             </div>
           )}
-          {d.pair.engaged && ![0, 5, 6].includes(current) && (
+          {d.pair.engaged && d.pair.playing && ![0, 6].includes(current) && (
             <div className="pair-strip apart">
-              <span>
-                Paired Mode ·{' '}
-                {d.pair.playing ? clock(d.pair.elapsed) : 'Single-device controls unavailable'}
-              </span>
+              <span>Manual Drive · {clock(d.pair.elapsed)}</span>
               <button className="textbtn" onClick={() => d.go(6)}>
                 Open Manual Drive <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+          {d.pair.engaged && d.pairedProject.playing && ![0, 1].includes(current) && (
+            <div className="pair-strip apart">
+              <span>Studio simulation · {clock(d.pairedProject.at)}</span>
+              <button className="textbtn" onClick={() => d.go(1)}>
+                Open Studio <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+          {d.pair.engaged && current === 3 && (
+            <div className="pair-strip apart">
+              <span>
+                Media Center uses one device. Return to one device in Settings to play a video.
+              </span>
+              <button className="textbtn" onClick={() => d.go(5)}>
+                Settings <ArrowRight size={15} />
               </button>
             </div>
           )}
@@ -325,12 +341,17 @@ function App() {
           )}
           {current === 6 && d.pair.engaged && <PairedMode d={d} />}
           {current === 0 && (d.pair.engaged ? <PairOverview d={d} /> : <Dashboard d={d} />)}
-          {current === 1 && <Studio d={d} />}
-          <div hidden={current !== 2}>
-            <Generator key={d.model} d={d} />
-          </div>
+          {current === 1 && (d.pair.engaged ? <PairStudio d={d} /> : <Studio d={d} />)}
+          {d.pair.engaged ? (
+            current === 2 && <PairGenerator d={d} />
+          ) : (
+            <div hidden={current !== 2}>
+              <Generator key={d.model} d={d} />
+            </div>
+          )}
           <Media d={d} />
-          {current === 4 && <Library d={d} />}
+          {current === 4 && (d.pair.engaged ? <PairLibrary d={d} /> : <Library d={d} />)}
+          {d.pair.engaged && <PairPromptDialog d={d} />}
           {current === 5 && <Preferences d={d} />}
         </div>
       </main>
@@ -360,14 +381,17 @@ function App() {
           <p>
             <strong>{models[d.model]}</strong> · {profiles[d.model].help}
           </p>
-          {d.model === 'ultra' && (
+          {!d.pair.engaged && d.model === 'ultra' && (
             <p>
               With the Ultra button feed online, press Pause on the device to pause a session or
               video. Press it again to resume. In Manual Drive it ends the run.
             </p>
           )}
           <p>
-            {profiles[d.model].formats}. PulseDeck {packageInfo.version}
+            {d.pair.engaged
+              ? 'Use Generator to plan both tracks. Studio playback is a simulation. Live paired controls are in Manual Drive.'
+              : profiles[d.model].formats + '.'}{' '}
+            PulseDeck {packageInfo.version}
           </p>
         </Modal>
       )}

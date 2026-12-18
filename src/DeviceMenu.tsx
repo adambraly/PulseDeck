@@ -11,7 +11,8 @@ function status(d: Deck, model: Model) {
     pair && model !== 'pump' ? pair[model] : d.device?.model === model ? d.device : undefined
   if (pair && model !== 'pump' && pair.faults.includes(model)) return 'Stop unconfirmed'
   if (!device) {
-    if (d.pair.trial && model !== 'pump') return d.pair.sim ? 'Simulating' : 'Simulation'
+    if (d.pair.trial && model !== 'pump')
+      return d.pair.sim || d.pairedProject.playing ? 'Simulating' : 'Simulation'
     if (!d.pair.engaged && !d.device && d.model === model && d.owner) return 'Simulating'
     return 'Disconnected'
   }
@@ -25,6 +26,7 @@ function status(d: Deck, model: Model) {
 export function deviceAttention(d: Deck) {
   const p = d.pair
   return (
+    d.pairedProject.playing ||
     !!d.owner ||
     !!d.warning ||
     d.starting ||
@@ -52,7 +54,7 @@ export function DeviceMenu({ d }: { d: Deck }) {
     !!(p.state && (offline(p.state.ultra) || offline(p.state.glide)))
   const state = alert
     ? 'Check device'
-    : p.sim
+    : p.sim || (p.trial && d.pairedProject.playing)
       ? 'Simulating'
       : p.state
         ? p.state.phase

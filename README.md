@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.14.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** brings AI Ultra and VacuGlide 2 into one manual control panel.
+**PulseDeck 1.15.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live manual control and lets you design, simulate and save two-device projects.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -24,7 +24,7 @@ The version in [package.json](package.json) also appears in the app and in the W
 ### Try a session in simulation
 
 1. Open **Settings**, select your model and leave it disconnected. A new profile starts in simulation with private mode on.
-2. For AI Ultra or VacuGlide 2, open **Generator** and try `5 min, smooth, 6 phases, 60%, no breaks`. Choose **Generate**, review the draft, then choose **Open in studio**. The percentage sets a peak relative to your speed limit.
+2. For AI Ultra or VacuGlide 2, open **Generator** and try `5 min, smooth, 6 phases, 60%, no breaks`. Choose **Generate**, review the draft, then choose **Open in studio**. For single-device drafts the percentage sets a peak relative to your speed limit.
 3. In **Session Studio**, adjust the timing or reorder phases. For VacuPump, start here with a hold and release plan. The vacuum limit starts at zero and must cover the requested targets before playback.
 4. Use **Save to library** to keep the session. Choose **Play session** on **Dashboard** to preview it. The timeline shows the planned script, so you can check the timing before connecting hardware.
 
@@ -39,6 +39,8 @@ These examples use simulation and a silent test video. Select an image to see it
 | [Pair two devices in Settings](#paired-mode) | [Adjust both in Manual Drive](#paired-mode) |
 | --- | --- |
 | [![Settings showing both devices and their independent limits](docs/screenshots/pair-settings.png)](docs/screenshots/pair-settings.png) | [![Paired Manual Drive with two speed controls, Ultra travel and VacuGlide stroke buttons](docs/screenshots/paired-drive.png)](docs/screenshots/paired-drive.png) |
+| **[Paired Generator](#planning-a-paired-session)** | **[Paired Session Studio](#planning-a-paired-session)** |
+| [![Paired Generator showing a prompt and its planned valve events](docs/screenshots/paired-generator.png)](docs/screenshots/paired-generator.png) | [![Paired Session Studio with a shared playhead and two motor tracks](docs/screenshots/paired-studio.png)](docs/screenshots/paired-studio.png) |
 | **[AI Ultra prompt and generated phases](#quick-prompt-vocabulary)** | **[VacuGlide 2 speed and valve timeline](#vacuglide-2-controls)** |
 | [![Generator interpreting a five-minute travel pattern](docs/screenshots/ultra-generator.png)](docs/screenshots/ultra-generator.png) | [![Session Studio with separate lanes for each valve direction](docs/screenshots/glide-studio.png)](docs/screenshots/glide-studio.png) |
 | **[VacuPump interval builder](#vacupump-controls)** | **[Media Center and script matching](#media-center)** |
@@ -72,7 +74,17 @@ Control one **AI Ultra** and one **VacuGlide 2** together. VacuPump uses a separ
 4. In **Manual Drive**, choose travel, speeds and an optional **Shared timer**. **Start both** requests motion after confirmation. The two commands travel separately, so actual starts can differ.
 5. **Stop both** or `Esc` requests both stops and valve closure. If a stop is unconfirmed, use the physical controls immediately. Once both stops are confirmed, choose **Settings → Disconnect pair** to return to single-device playback.
 
-**Timing preview** draws four planned cycles from a short prompt. Try **Wide travel**, then **Top and bottom** to see why a 300 ms valve request overlaps cues 100 ms apart. The diagram sends no commands. Paired Mode supports live manual control. Automated endpoint cues, dual Studio projects and two-device media playback are unavailable.
+### Planning a paired session
+
+With a pair selected in Settings, open **Generator**. Choose **Every third stroke** or enter a prompt such as
+
+> 5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery
+
+1. Choose **Generate** to review **Timing preview**. Switch between the full session and an eight-second view. Try **Top and bottom** to see how 300 ms openings can overlap requests 100 ms apart.
+2. **Open in studio** lets you correct timing or limit conflicts. Edit phase duration, Ultra speed and travel, Glide speed and valve timing. The shared playhead follows both tracks. **Play simulation** lets you pause, resume and scrub. Playback sends no commands, even with both devices online.
+3. **Save to library** keeps the two tracks together. Paired Library includes starter projects, saved sessions and import. **Export pair** preserves editable phases and timing rules in a `.pair.pulse.json` file. See the [paired project guide](docs/paired-devices.md) for cue counting, recovery timing and file handling.
+
+Live paired operation is available in **Manual Drive**. Automated two-device scripts and two-device Media Center playback are unavailable. Single-device projects remain in their respective libraries.
 
 ## Session Studio and Library
 

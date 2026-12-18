@@ -2,7 +2,7 @@
 
 [Back to PulseDeck](../README.md#paired-mode)
 
-Choose **Settings → Pair two devices** with AI Ultra or VacuGlide 2 selected. Use **Manual Drive** to control two devices together or **Timing preview** to check a proposed pattern. You can try both screens without credentials. With both devices disconnected, choose **Try in simulation** and then **Simulate both**. After stopping, choose **Settings → Back to one device** to leave paired simulation.
+Choose **Settings → Pair two devices** with AI Ultra or VacuGlide 2 selected. Use **Manual Drive** to control two devices together or **Generator → Timing preview** to check a proposed pattern. **Session studio** and **Library** use paired projects while this selection is active. You can try both screens without credentials. With both devices disconnected, choose **Try in simulation** and then **Simulate both**. After stopping, choose **Settings → Back to one device** to leave paired simulation.
 
 [![Both devices in Manual Drive](screenshots/paired-drive.png)](screenshots/paired-drive.png)
 
@@ -27,22 +27,35 @@ A supported pause, mode or speed-down button event on either device requests bot
 
 **If a stop is unconfirmed, use the physical controls immediately.** A connection failure can leave a motor running or a valve open. The warning identifies the affected device and blocks a new start. **Retry stop** requests another check and stop attempt. A software timer needs a working computer and network.
 
+## From a prompt to a paired project
+
+1. Select **Generator** after setting up the pair. Choose an example or type an Ultra prompt followed by the Glide speed and valve instructions. **What can I type?** shows examples. **Generate variation** keeps the request and varies the draft.
+2. Choose **Open in studio** to edit the draft. Select a phase in the list or drag the timeline. Changing the duration, travel endpoints or pattern recalculates the shared schedule. Set **Valve timing** to **Closed**, **Endpoints** or **Timed group**. An interval of three counts every third arrival at each selected endpoint independently. Counters restart at phase boundaries.
+3. Resolve any timing or limit issues before playing the simulation or saving to Library. Settings apply to both tracks. A pulse that would extend beyond a phase is skipped and counted beneath the chart. Edit or export the draft if you need to correct it later.
+4. **Save to library** updates the project. **Save copy** keeps both versions. Use **Export pair** and **Import** to move a versioned `.pair.pulse.json` project between installations. Imported projects receive a new ID. The file contains settings for both tracks and excludes device credentials and the original prompt. Single-device files remain separate.
+5. **Play simulation** runs only the timeline. **Reset** returns to zero. You can open Dashboard during the simulation to view both planned speeds and the active phase. Stop Manual Drive before starting the simulation.
+
+[![Paired Library with saved sessions and three starters](screenshots/paired-library.png)](screenshots/paired-library.png)
+
 ## Reading Timing preview
 
 Try **Top and bottom** or enter a description such as
 
 > Ultra speed 50%, travel 80–100%, Glide speed 15%, increase suction at the top, decrease suction at the bottom
 
-The chart shows four planned cycles with separate rows for Ultra travel, VacuGlide motor speed and each valve. Editing this prompt never changes Manual Drive or sends a command.
+The chart shows a full session or an eight-second window. Rows show planned Ultra travel, Ultra speed, VacuGlide speed and the two valve directions. The playhead uses a common clock. Editing this prompt never changes Manual Drive or sends a command.
 
 | Phrase | Interpretation |
 | --- | --- |
 | `Ultra speed 50%` or `50% speed` | A target of 50% of full Ultra script speed. The chart flags targets above the configured ceiling. |
-| `Glide speed 15%` | Independent VacuGlide motor target. The chart flags a missing value. |
+| `Glide speed 15%` | Independent VacuGlide motor target. Omitting the Glide clause defaults to 15% or the configured ceiling, subject to the 5% script minimum. |
 | `top end` or `upper band` | Travel from 80 to 100. A custom range such as `travel 20–80%` sets absolute endpoints. |
 | `at the top` and `at the bottom` | The upper and lower turning points. In the example these are 100 and 80. |
 | `at the base` | Absolute position 0. A range starting at 80 never reaches it. |
-| `increase suction` or `decrease suction` | A proposed Stroke − or Stroke + request, respectively. Each marker represents 300 ms. |
+| `increase suction` or `decrease suction` | A proposed Stroke − or Stroke + request, respectively. Openings default to 300 ms. |
+| `increase suction every third stroke` | One Stroke − request at every third upper arrival in each moving phase. |
+| `decrease suction during recovery` | Reserve the final fifth of each main movement phase, rounded to whole seconds, for a slower Ultra target and one Stroke + request at the start. The speed floor still applies. The overall duration stays fixed. |
+| `Glide: speed 18%, alternate stroke minus x3 and stroke plus x2` | Use the Glide vocabulary for timed groups. Put this clause after the Ultra instructions. Choose either timed groups or endpoint instructions in a prompt, then edit each phase separately in Studio. |
 
 The [manufacturer’s script timing guide](https://developers.autoblow.com/guides/mcp/) gives 400 position units per second at full Ultra script speed. At 50%, moving 20 units takes about 100 ms in the nominal model. A 300 ms valve pulse would still be open when the next two cues arrive. **Wide travel** shows how slower, longer movements change the spacing. A diagram with enough space still cannot predict network latency or mechanical delay.
 
@@ -50,4 +63,4 @@ The [manufacturer’s script timing guide](https://developers.autoblow.com/guide
 
 The [Ultra API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) reports the oscillator settings and script time. The [VacuGlide API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) reports motor speed and valve states. Neither supplies the physical measurements needed to verify the Ultra’s position and the pressure at that position. Starts and stops use separate network commands and may occur at different times.
 
-Live paired control covers manual adjustments only. Studio projects, Media Center playback and automatic valve schedules are single-device features. A future paired project would need separate motor tracks, a shared timeline, limits on valve requests and measured timing margins for both devices. Automated tests simulate both connections. Physical synchronization has not been verified.
+Live paired control covers manual adjustments only. The paired project player is a local simulation. The app cannot verify physical arrival, valve response delay or pressure at a requested endpoint. A successful timing check only establishes that the planned requests fit. Media Center supports a single device.

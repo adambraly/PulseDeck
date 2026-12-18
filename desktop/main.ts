@@ -250,6 +250,7 @@ async function init() {
   handle('save', (data: Saved) => {
     const copy: Saved = {
       plans: data.plans,
+      pairedProjects: data.pairedProjects,
       favorites: data.favorites,
       history: data.privateMode ? [] : data.history.slice(0, 100),
       limits: data.limits,

@@ -1,3 +1,4 @@
+import { usePairProject } from './usePairProject.ts'
 import type { Stroke, Automation, PulseSetting } from './glide.ts'
 import { compatible } from './profiles.ts'
 import { starterPlans } from './recipes.ts'
@@ -159,6 +160,15 @@ export function useDeck() {
     },
     note,
     fail,
+  )
+  const pairedProject = usePairProject(
+    pair.limits,
+    pair.engaged,
+    pair.playing || pair.busy || pair.fault,
+    data,
+    patch,
+    note,
+    navigate,
   )
   const adjust = (next: Partial<Limits>) => {
     if (
@@ -337,7 +347,10 @@ export function useDeck() {
     setOwner(mode)
   }
   async function stop(reset = true) {
-    if (pair.engaged) return pair.stop()
+    if (pair.engaged) {
+      pairedProject.stop()
+      return pair.stop()
+    }
     if (u.queued) return false
     const ticket = ++u.epoch
     const old = u.owner
@@ -566,6 +579,7 @@ export function useDeck() {
   function shortcut() {
     if (pair.engaged) {
       if (pair.playing) void pair.stop()
+      else if (page === 1 || pairedProject.playing) pairedProject.toggle()
       return
     }
     if (u.owner) return stop(u.owner === 'drive')
@@ -815,6 +829,7 @@ export function useDeck() {
     at: sessionAt,
     playing,
     pair,
+    pairedProject,
     busy: busy || pair.engaged,
     starting: busy,
     locked,

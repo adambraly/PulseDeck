@@ -1,7 +1,7 @@
 {
   "name": "pulsedeck",
   "productName": "PulseDeck",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "private": true,
   "type": "module",
   "description": "Windows media synchronization and session controls for Autoblow AI Ultra, VacuGlide 2, and VacuPump",

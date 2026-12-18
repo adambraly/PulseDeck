@@ -11,19 +11,10 @@ import {
   Wind,
   ArrowRight,
   ShieldCheck,
-  Activity,
-  TriangleAlert,
-  FlaskConical,
 } from 'lucide-react'
+import { pairFrame } from './pairProject.ts'
 import { clock, models } from './engine.ts'
-import {
-  pairModels,
-  pairMaxSeconds,
-  pairExample,
-  previewPair,
-  offline,
-  type PairModel,
-} from './paired.ts'
+import { pairModels, pairMaxSeconds, offline, type PairModel } from './paired.ts'
 import { strokeName, type Stroke } from './glide.ts'
 import type { Deck } from './useDeck.ts'
 import { DeviceArt } from './visuals.tsx'
@@ -395,24 +386,29 @@ function Motor({ d, m }: Props & { m: PairModel }) {
   )
 }
 export function PairOverview({ d }: { d: Deck }) {
-  const p = d.pair
+  const p = d.pair,
+    q = d.pairedProject
+  const frame =
+    !p.playing && q.timeline && (q.playing || q.at > 0) ? pairFrame(q.timeline, q.at) : undefined
   return (
     <section className="panel stack pair-overview">
       <div className="apart">
         <h2>
           <Link2 />
-          Paired Mode
+          {frame ? q.project.title : 'Paired Mode'}
         </h2>
         <small>
-          {p.fault
-            ? 'Check both devices'
-            : p.playing
-              ? (p.live ? 'Running' : 'Simulating') + ' · ' + clock(p.elapsed)
-              : p.live
-                ? 'Connected · Idle'
-                : p.trial
-                  ? 'Simulation · Idle'
-                  : 'Connecting…'}
+          {frame
+            ? (q.playing ? 'Studio simulation' : 'Simulation paused') + ' · ' + clock(q.at)
+            : p.fault
+              ? 'Check both devices'
+              : p.playing
+                ? (p.live ? 'Running' : 'Simulating') + ' · ' + clock(p.elapsed)
+                : p.live
+                  ? 'Connected · Idle'
+                  : p.trial
+                    ? 'Simulation · Idle'
+                    : 'Connecting…'}
         </small>
       </div>
       <div className="pair-overview-values">
@@ -422,19 +418,45 @@ export function PairOverview({ d }: { d: Deck }) {
             <div>
               <b>{models[m]}</b>
               <small>
-                {p.values[m]}% speed ·{' '}
-                {m === 'ultra'
-                  ? p.values.low + '–' + p.values.high + '% travel'
-                  : p.held
-                    ? strokeName(p.held)
-                    : 'Manual valves'}
+                {frame ? Math.round(frame[m]) + '% planned speed' : p.values[m] + '% speed'} ·{' '}
+                {frame
+                  ? m === 'ultra'
+                    ? Math.round(frame.pos) + '% position'
+                    : frame.event
+                      ? strokeName(frame.event.side)
+                      : 'Valves closed'
+                  : m === 'ultra'
+                    ? p.values.low + '–' + p.values.high + '% travel'
+                    : p.held
+                      ? strokeName(p.held)
+                      : 'Manual valves'}
               </small>
             </div>
           </div>
         ))}
       </div>
-      <div className="apart">
-        <small>Return to one device in Settings for single-device playback.</small>
+      {frame && (
+        <div className="apart">
+          <small>
+            Phase {frame.span.index + 1} · {frame.span.step.name} · No device commands
+          </small>
+          <button className="textbtn" onClick={q.toggle}>
+            {q.playing ? 'Pause simulation' : 'Resume simulation'}
+          </button>
+        </div>
+      )}
+      <div className="apart wrap">
+        <div className="row wrap">
+          <button className="secondary" onClick={() => d.go(2)}>
+            Generator
+          </button>
+          <button className="secondary" onClick={() => d.go(1)}>
+            Session studio
+          </button>
+          <button className="secondary" onClick={() => d.go(4)}>
+            Library
+          </button>
+        </div>
         <button className="secondary" onClick={() => d.go(6)}>
           Open Manual Drive <ArrowRight />
         </button>
@@ -443,248 +465,103 @@ export function PairOverview({ d }: { d: Deck }) {
   )
 }
 
-function PairPreview({ d }: Props) {
-  const [prompt, setPrompt] = useState(pairExample)
-  let track: ReturnType<typeof previewPair> | undefined,
-    error = ''
-  try {
-    track = previewPair(prompt, d.pair.limits)
-  } catch (e) {
-    error = (e as Error).message
-  }
-  const leg = track?.leg ?? 0
-  return (
-    <section className="panel stack pair-lab">
-      <div className="apart">
-        <h2>
-          <FlaskConical />
-          Paired prompt
-        </h2>
-        <span className="pair-tag">Preview only</span>
-      </div>
-      <p>
-        Describe one repeating movement. This timing check never sends commands or changes the
-        manual controls.
-      </p>
-      <textarea
-        rows={2}
-        value={prompt}
-        aria-label="Paired prompt"
-        onChange={(e) => setPrompt(e.target.value)}
-      />
-      <div className="row wrap">
-        <button className="secondary" onClick={() => setPrompt(pairExample)}>
-          Top and bottom
-        </button>
-        <button
-          className="secondary"
-          onClick={() =>
-            setPrompt(
-              'Ultra speed 15%, travel 20–80%, Glide speed 15%, more suction at the top, less suction at the bottom',
-            )
-          }
-        >
-          Wide travel
-        </button>
-      </div>
-      {error && <div className="alert">{error}</div>}
-      {track && (
-        <>
-          <div className="apart">
-            <strong>
-              {track.min}–{track.max}% travel · {track.speed}% speed
-            </strong>
-            <small>
-              {leg} ms each way · {2 * leg} ms per cycle
-            </small>
-          </div>
-          <div
-            className="pair-chart"
-            role="img"
-            aria-label="Four planned Ultra cycles and VacuGlide requests"
-          >
-            <small>Ultra travel</small>
-            <svg viewBox="0 0 800 56" preserveAspectRatio="none">
-              <polyline
-                points="0,50 100,6 200,50 300,6 400,50 500,6 600,50 700,6 800,50"
-                fill="none"
-                stroke="#ff806b"
-                strokeWidth="2.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
-            <small>Glide speed</small>
-            <div className="chart-speed">
-              <span>{track.glide === undefined ? 'Unspecified' : track.glide + '%'}</span>
-              <i style={{ width: (track.glide ?? 0) + '%' }} />
-            </div>
-            {(['minus', 'plus'] as const).map((side) => (
-              <div key={side} className="pair-lane">
-                <small>{strokeName(side)}</small>
-                <div>
-                  {Array.from({ length: 8 }, (_, i) => {
-                    const cue = i % 2 ? track!.upper : track!.lower
-                    return cue?.side === side ? (
-                      <i
-                        className={side}
-                        key={i}
-                        style={{
-                          left: i * 12.5 + '%',
-                          width: Math.min(100, (300 / leg) * 12.5) + '%',
-                        }}
-                      />
-                    ) : null
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-          <small>
-            Planned motion only. Top = {track.max}%, bottom = {track.min}%, absolute base = 0%. Each
-            marker spans 300 ms. Actual position and pressure are unavailable.
-          </small>
-          {track.issues.map((issue) => (
-            <div className="alert" key={issue}>
-              <TriangleAlert size={16} />
-              {issue}
-            </div>
-          ))}
-          {!track.issues.length && (
-            <small>
-              The proposed pulses fit the nominal spacing. Network and mechanical delay still need
-              measurement.
-            </small>
-          )}
-        </>
-      )}
-    </section>
-  )
-}
-
 export function PairedMode({ d }: Props) {
   const p = d.pair
-  const [lab, setLab] = useState(false)
   const [duration, setDuration] = useState(p.values.seconds || 30)
   const max = pairMaxSeconds(p.limits)
   const seconds = p.values.seconds
   const release = useRef(p.release)
   release.current = p.release
   useEffect(() => () => release.current(), [])
-  useEffect(() => {
-    if (lab) release.current()
-  }, [lab])
   const stop = p.playing || p.fault || p.state?.phase === 'starting'
   return (
     <div className="stack paired-mode">
-      <div className="apart pair-tabs">
-        <div className="tabs">
+      {d.pairedProject.playing && (
+        <small>Pause the Studio simulation before starting Manual Drive.</small>
+      )}
+      <div className="pair-grid">
+        <Motor d={d} m="ultra" />
+        <Motor d={d} m="glide" />
+      </div>
+      <section className="panel pair-transport stack">
+        <div className="apart">
+          <div className="row">
+            <Timer size={18} />
+            <b>Shared timer</b>
+            <Switch
+              name="Shared timer"
+              checked={!!seconds}
+              disabled={p.playing || p.busy || p.fault}
+              on={(b) => p.change({ seconds: b ? Math.min(duration, max) : 0 })}
+            />
+          </div>
+          <div className="row pair-time">
+            <strong>
+              {clock(seconds ? Math.max(0, 1000 * seconds - p.elapsed + 999) : p.elapsed)}
+            </strong>
+            <small>{seconds ? 'remaining' : 'elapsed · no timer'}</small>
+          </div>
           <button
-            aria-pressed={!lab}
-            className={!lab ? 'active' : ''}
-            onClick={() => setLab(false)}
+            className={stop ? 'stop' : 'primary'}
+            disabled={
+              p.stopping ||
+              (!stop && (d.pairedProject.playing || p.busy || p.block || (p.live && !p.enabled)))
+            }
+            onClick={() => {
+              if (stop) void p.stop()
+              else void p.start()
+            }}
           >
-            <Link2 size={16} />
-            Paired controls
-          </button>
-          <button aria-pressed={lab} className={lab ? 'active' : ''} onClick={() => setLab(true)}>
-            <Activity size={16} />
-            Timing preview
+            {stop ? (
+              <Square size={15} fill="currentColor" />
+            ) : (
+              <Play size={15} fill="currentColor" />
+            )}
+            {p.fault
+              ? 'Retry stop'
+              : p.stopping
+                ? 'Stopping…'
+                : stop
+                  ? 'Stop both'
+                  : p.busy
+                    ? 'Please wait…'
+                    : p.live
+                      ? 'Start both'
+                      : 'Simulate both'}
           </button>
         </div>
-        <small>
-          {p.live
-            ? 'Two devices connected'
-            : p.sim
-              ? 'Simulation running'
-              : 'Simulation · Two devices'}
-        </small>
+        {!!seconds && !p.playing && (
+          <Range
+            name="Paired duration"
+            value={seconds}
+            min={1}
+            max={max}
+            unit=" s"
+            disabled={p.busy || p.fault}
+            on={(n) => {
+              setDuration(n)
+              p.change({ seconds: n })
+            }}
+          />
+        )}
+        {p.live && !p.enabled && (
+          <div className="alert">
+            Both devices and button feeds must be online. Disconnect and reconnect if a feed stays
+            unavailable.
+          </div>
+        )}
+        {!p.fault && (p.editing || p.message) && (
+          <small role="status">{p.editing ? 'Updating controls…' : p.message}</small>
+        )}
+      </section>
+      <div className="info">
+        <ShieldCheck />
+        <p>
+          Use the Ultra screw-on vacuum cap inside the machine. Verify both physical stops without
+          body contact. Network delays can stagger starts or prevent a stop. Keep both power
+          controls accessible. Pressure is not measured.
+        </p>
       </div>
-      {!lab ? (
-        <>
-          <div className="pair-grid">
-            <Motor d={d} m="ultra" />
-            <Motor d={d} m="glide" />
-          </div>
-          <section className="panel pair-transport stack">
-            <div className="apart">
-              <div className="row">
-                <Timer size={18} />
-                <b>Shared timer</b>
-                <Switch
-                  name="Shared timer"
-                  checked={!!seconds}
-                  disabled={p.playing || p.busy || p.fault}
-                  on={(b) => p.change({ seconds: b ? Math.min(duration, max) : 0 })}
-                />
-              </div>
-              <div className="row pair-time">
-                <strong>
-                  {clock(seconds ? Math.max(0, 1000 * seconds - p.elapsed + 999) : p.elapsed)}
-                </strong>
-                <small>{seconds ? 'remaining' : 'elapsed · no timer'}</small>
-              </div>
-              <button
-                className={stop ? 'stop' : 'primary'}
-                disabled={p.stopping || (!stop && (p.busy || p.block || (p.live && !p.enabled)))}
-                onClick={() => {
-                  if (stop) void p.stop()
-                  else void p.start()
-                }}
-              >
-                {stop ? (
-                  <Square size={15} fill="currentColor" />
-                ) : (
-                  <Play size={15} fill="currentColor" />
-                )}
-                {p.fault
-                  ? 'Retry stop'
-                  : p.stopping
-                    ? 'Stopping…'
-                    : stop
-                      ? 'Stop both'
-                      : p.busy
-                        ? 'Please wait…'
-                        : p.live
-                          ? 'Start both'
-                          : 'Simulate both'}
-              </button>
-            </div>
-            {!!seconds && !p.playing && (
-              <Range
-                name="Paired duration"
-                value={seconds}
-                min={1}
-                max={max}
-                unit=" s"
-                disabled={p.busy || p.fault}
-                on={(n) => {
-                  setDuration(n)
-                  p.change({ seconds: n })
-                }}
-              />
-            )}
-            {p.live && !p.enabled && (
-              <div className="alert">
-                Both devices and button feeds must be online. Disconnect and reconnect if a feed
-                stays unavailable.
-              </div>
-            )}
-            {!p.fault && (p.editing || p.message) && (
-              <small role="status">{p.editing ? 'Updating controls…' : p.message}</small>
-            )}
-          </section>
-          <div className="info">
-            <ShieldCheck />
-            <p>
-              Use the Ultra screw-on vacuum cap inside the machine. Verify both physical stops
-              without body contact. Network delays can stagger starts or prevent a stop. Keep both
-              power controls accessible. Pressure is not measured.
-            </p>
-          </div>
-        </>
-      ) : (
-        <PairPreview d={d} />
-      )}
     </div>
   )
 }
