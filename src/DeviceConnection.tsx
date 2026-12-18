@@ -198,7 +198,7 @@ function TokenPanel({ d, stored }: { d: Deck; stored: boolean }) {
   )
 }
 
-export function PairShortcut({ d }: { d: Deck }) {
+function PairShortcut({ d }: { d: Deck }) {
   const connected = d.device?.model
   const missing = (['ultra', 'glide'] as const).filter(
     (model) => model !== connected && !d.remembered.includes(model),
@@ -235,9 +235,10 @@ export function PairShortcut({ d }: { d: Deck }) {
         </span>
         <DeviceArt model="glide" />
       </span>
-      <span className="pair-shortcut-copy">
+      <span className="model-details pair-shortcut-copy">
         <strong>Pair two devices</strong>
-        <small id="pair-shortcut-detail">
+        <small id="pair-shortcut-detail" className={detail === 'Both tokens saved' ? 'saved' : ''}>
+          {detail === 'Both tokens saved' && <LockKeyhole size={13} />}
           AI Ultra + VacuGlide 2 <span>·</span> {detail}
         </small>
       </span>

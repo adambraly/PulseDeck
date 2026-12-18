@@ -70,10 +70,10 @@ export function PairSetup({ d, back }: Props & { back: () => void }) {
       </div>
       <p>
         {p.live
-          ? 'Both devices share Manual Drive. Stop both before disconnecting.'
+          ? 'Use both devices in Manual Drive or Session Studio. Stop both before disconnecting.'
           : p.trial
             ? 'Manual Drive is in simulation. You can connect both devices here after stopping.'
-            : 'Use AI Ultra and VacuGlide 2 together in Manual Drive. Enable online mode on each device before connecting.'}
+            : 'Use AI Ultra and VacuGlide 2 together in Manual Drive or Session Studio. Enable online mode on each device before connecting.'}
       </p>
       <div className="pair-grid pair-entry">
         {pairModels.map((m) => {
@@ -389,7 +389,9 @@ export function PairOverview({ d }: { d: Deck }) {
   const p = d.pair,
     q = d.pairedProject
   const frame =
-    !p.playing && q.timeline && (q.playing || q.at > 0) ? pairFrame(q.timeline, q.at) : undefined
+    !p.playing && q.timeline && (p.studio || q.playing || q.at > 0)
+      ? pairFrame(q.timeline, q.at)
+      : undefined
   return (
     <section className="panel stack pair-overview">
       <div className="apart">
@@ -399,7 +401,13 @@ export function PairOverview({ d }: { d: Deck }) {
         </h2>
         <small>
           {frame
-            ? (q.playing ? 'Studio simulation' : 'Simulation paused') + ' · ' + clock(q.at)
+            ? (p.studio
+                ? 'Studio · ' + p.state?.phase
+                : q.playing
+                  ? 'Studio simulation'
+                  : 'Simulation paused') +
+              ' · ' +
+              clock(q.at)
             : p.fault
               ? 'Check both devices'
               : p.playing
@@ -438,11 +446,18 @@ export function PairOverview({ d }: { d: Deck }) {
       {frame && (
         <div className="apart">
           <small>
-            Phase {frame.span.index + 1} · {frame.span.step.name} · No device commands
+            Phase {frame.span.index + 1} · {frame.span.step.name} ·{' '}
+            {p.studio ? 'Live pair · Planned motion' : 'No device commands'}
           </small>
-          <button className="textbtn" onClick={q.toggle}>
-            {q.playing ? 'Pause simulation' : 'Resume simulation'}
-          </button>
+          {p.studio ? (
+            <button className="textbtn" onClick={() => d.go(1)}>
+              Open live session
+            </button>
+          ) : (
+            <button className="textbtn" onClick={q.toggle}>
+              {q.playing ? 'Pause simulation' : 'Resume simulation'}
+            </button>
+          )}
         </div>
       )}
       <div className="apart wrap">
@@ -473,6 +488,19 @@ export function PairedMode({ d }: Props) {
   const release = useRef(p.release)
   release.current = p.release
   useEffect(() => () => release.current(), [])
+  if (p.studioBusy)
+    return (
+      <section className="panel stack">
+        <h2>
+          <Link2 />
+          Paired Session Studio
+        </h2>
+        <p>Stop both tracks in Session Studio before starting Manual Drive.</p>
+        <button className="secondary fit" onClick={() => d.go(1)}>
+          Open session <ArrowRight size={15} />
+        </button>
+      </section>
+    )
   const stop = p.playing || p.fault || p.state?.phase === 'starting'
   return (
     <div className="stack paired-mode">

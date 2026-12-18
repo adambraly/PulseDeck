@@ -22,7 +22,6 @@ import { valveLabel } from './glide.ts'
 import { locate, defaults, sample, clock, duration, models } from './engine.ts'
 import { vacuumLabel } from './pressure.ts'
 import { VacuumLimit } from './Pump.tsx'
-import { PairShortcut } from './DeviceConnection.tsx'
 import type { Deck } from './useDeck.ts'
 import { Dual, Range, Stats, Timebar, PlayButton, Phases, Cover } from './ui.tsx'
 import { Ribbon, accents } from './visuals.tsx'
@@ -244,9 +243,6 @@ export function Dashboard({ d }: { d: Deck }) {
           </div>
         )}
       </section>
-      {d.remembered.includes('ultra') && d.remembered.includes('glide') && !d.pump && !d.now && (
-        <PairShortcut d={d} />
-      )}
       <div className="mode-cards">
         {cards.map((c) => (
           <button

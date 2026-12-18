@@ -18,9 +18,17 @@ export type PairValues = {
   high: number
   seconds: number
 }
-export type PairPhase = 'idle' | 'starting' | 'running' | 'stopping' | 'fault'
+export type PairPhase = 'paused' | 'idle' | 'starting' | 'running' | 'stopping' | 'fault'
 export type PairState = {
   phase: PairPhase
+  studio?: {
+    at: number
+    stamp: number
+    drift?: number
+    skipped: number
+    sent: number
+    duration: number
+  }
   ultra: Device
   glide: Device
   message: string

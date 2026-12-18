@@ -164,7 +164,8 @@ export function useDeck() {
   const pairedProject = usePairProject(
     pair.limits,
     pair.engaged,
-    pair.playing || pair.busy || pair.fault,
+    pair.playing || (pair.busy && !pair.studioBusy) || pair.fault,
+    pair,
     data,
     patch,
     note,
@@ -588,7 +589,9 @@ export function useDeck() {
   }
   function shortcut() {
     if (pair.engaged) {
-      if (pair.playing) void pair.stop()
+      if (pair.running) void pair.pauseStudio()
+      else if (pair.studioBusy) return
+      else if (pair.playing) void pair.stop()
       else if (page === 1 || pairedProject.playing) pairedProject.toggle()
       return
     }

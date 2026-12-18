@@ -160,7 +160,9 @@ function App() {
         {pages[i]}
         {((d.owner && d.nowPage === i) ||
           (d.pair.playing && i === 6) ||
-          (d.pairedProject.playing && i === 1)) && <i className="playing-dot" />}
+          ((d.pairedProject.playing || d.pair.running) && i === 1)) && (
+          <i className="playing-dot" />
+        )}
       </button>
     )
   }
@@ -203,11 +205,13 @@ function App() {
                 ? 'Check devices'
                 : d.pair.sim
                   ? 'Simulating'
-                  : d.pair.playing
-                    ? 'Running'
-                    : d.pair.trial
-                      ? 'Simulation'
-                      : 'Idle'}
+                  : d.pair.studio
+                    ? 'Studio · ' + d.pair.state?.phase
+                    : d.pair.playing
+                      ? 'Running'
+                      : d.pair.trial
+                        ? 'Simulation'
+                        : 'Idle'}
             </span>
           </button>
         ) : (
@@ -285,6 +289,16 @@ function App() {
               <span>Manual Drive · {clock(d.pair.elapsed)}</span>
               <button className="textbtn" onClick={() => d.go(6)}>
                 Open Manual Drive <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+          {d.pair.studio && ![0, 1].includes(current) && (
+            <div className="pair-strip apart">
+              <span>
+                Paired Studio · {d.pair.state?.phase} · {clock(d.pairedProject.at)}
+              </span>
+              <button className="textbtn" onClick={() => d.go(1)}>
+                Open Studio <ArrowRight size={15} />
               </button>
             </div>
           )}
@@ -384,7 +398,7 @@ function App() {
           )}
           <p>
             {d.pair.engaged
-              ? 'Use Generator to plan both tracks. Studio playback is a simulation. Live paired controls are in Manual Drive.'
+              ? 'Use Generator to plan both tracks. In Studio, simulate the session or start both connected devices. Pause both before seeking.'
               : profiles[d.model].formats + '.'}{' '}
             PulseDeck {packageInfo.version}
           </p>

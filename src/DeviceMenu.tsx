@@ -17,6 +17,7 @@ function status(d: Deck, model: Model) {
     return 'Disconnected'
   }
   if (offline(device)) return device.mode === 'UNREACHABLE' ? 'Connection lost' : 'Check device'
+  if (pair?.phase === 'paused') return 'Paused'
   if (pair?.phase === 'starting') return 'Starting'
   if (pair?.phase === 'stopping') return 'Stopping'
   if (motorMoving(device) || d.owner || pair?.phase === 'running') return 'Running'
@@ -31,7 +32,7 @@ export function deviceAttention(d: Deck) {
     !!d.warning ||
     d.starting ||
     p.playing ||
-    p.busy ||
+    (p.busy && !p.paused) ||
     p.fault ||
     !!(d.device && (motorMoving(d.device) || offline(d.device) || d.device.releasing)) ||
     !!(

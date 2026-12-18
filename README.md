@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.15.1** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live manual control and lets you design, simulate and save two-device projects.
+**PulseDeck 1.16.0** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -68,7 +68,7 @@ Use **Session controls** to set standalone playback and Manual Drive limits. Med
 
 Control one **AI Ultra** and one **VacuGlide 2** together. VacuPump uses a separate pressure interface and runs on its own.
 
-1. Choose **Pair two devices** at the top of **Settings** or from the device menu beside **Stop**. When both tokens are saved, the idle AI Ultra and VacuGlide 2 Dashboard also shows this shortcut. Opening setup leaves both devices idle.
+1. Choose **Pair two devices** at the top of **Settings** or from the device menu beside **Stop**. Opening setup leaves both devices idle.
 2. To try it without hardware, choose **Try in simulation**. Manual Drive opens with both controls. Choose **Simulate both**, adjust either speed and try holding **Stroke −** or **Stroke +**. Release the button to close the valve. After stopping, choose **Settings → Back to one device** to leave the simulation.
 3. For live use, review the [hardware checks](docs/paired-devices.md) first. Put both devices online and confirm the limits in Settings. PulseDeck reuses saved tokens and can keep an idle connection to either model. Enter any missing tokens and choose **Connect pair**. Both motors stay idle.
 4. In **Manual Drive**, choose travel, speeds and an optional **Shared timer**. **Start both** requests motion after confirmation. The two commands travel separately, so actual starts can differ.
@@ -81,10 +81,16 @@ With a pair selected in Settings, open **Generator**. Choose **Every third strok
 > 5 minutes, gradually increase speed from 15% to 35%, alternate between full travel and upper range, Glide speed 20%, increase suction every third stroke, decrease suction during recovery
 
 1. Choose **Generate** to review **Timing preview**. Switch between the full session and an eight-second view. Try **Top and bottom** to see how 300 ms openings can overlap requests 100 ms apart.
-2. **Open in studio** lets you correct timing or limit conflicts. Edit phase duration, Ultra speed and travel, Glide speed and valve timing. The shared playhead follows both tracks. **Play simulation** lets you pause, resume and scrub. Playback sends no commands, even with both devices online.
+2. **Open in studio** lets you correct timing or limit conflicts. Edit phase duration, Ultra speed and travel, Glide speed and valve timing. The shared playhead follows both tracks. **Play simulation** lets you pause, resume and scrub. Simulation sends no commands, even with both devices online.
 3. **Save to library** keeps the two tracks together. Paired Library includes starter projects, saved sessions and import. **Export pair** preserves editable phases and timing rules in a `.pair.pulse.json` file. See the [paired project guide](docs/paired-devices.md) for cue counting, recovery timing and file handling.
 
-Live paired operation is available in **Manual Drive**. Automated two-device scripts and two-device Media Center playback are unavailable. Single-device projects remain in their respective libraries.
+### Playing a paired session
+
+Connect both devices in **Settings**, open **Session studio** and choose **Start both devices**. The first start requires confirmation. PulseDeck uploads the two motor scripts separately, verifies both are paused with looping off, sets both sync offsets to zero and requests playback at the same timestamp. The computer sends the valve requests. Keep PulseDeck open.
+
+Use **Pause both** before dragging the playhead. **Resume both** uses that time after rechecking both loaded scripts. **Stop session**, **Stop both** and `Esc` end the run. Changing a project or switching to Manual Drive requires stopping first. Media Center remains a single-device player.
+
+**Hardware timing is unverified.** The clock difference shown in Studio compares the two reported script times. Physical position and pressure are unavailable. Network delays can cause missed cues or prevent a software stop. Test without body contact and keep both physical controls within reach. See [paired playback and timing limits](docs/paired-devices.md#live-session-studio) for details.
 
 ## Session Studio and Library
 
@@ -162,7 +168,7 @@ To request a release, choose **Release & stop**, set the target to zero or press
 
 PulseDeck asks before expanding the approved speed, travel, vacuum or time limits. Paired Mode, an untimed manual run and original or custom media playback have separate approvals. A different valve schedule or a new manual automation preset or direction needs review. Canceling an automation change leaves the motor running with automation off. Enable **Confirm every live start** to request confirmation on every start and resume. Emergency stops never require confirmation.
 
-**AI Ultra pause button** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. Stop and Escape clear the resume point. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
+**AI Ultra pause button in single-device mode** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. Stop and Escape clear the resume point. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
 
 Scripted playback uses Autoblow’s cloud service even when the PC and device share a Wi-Fi network. PulseDeck uploads the control script with looping disabled. When the device still has the same script paused and its identifier matches, PulseDeck can reuse that upload. **The nine-day storage period applies to the copy at Autoblow.** Local videos stay on the PC, and saved PulseDeck projects have no nine-day expiration. Manual Drive sends control commands without uploading a session script.
 

@@ -93,11 +93,13 @@ function Timeline({
   at,
   seek,
   initialZoom = false,
+  disabled = false,
 }: {
   timeline: Schedule
   at: number
   seek: (n: number) => void
   initialZoom?: boolean
+  disabled?: boolean
 }) {
   const [zoom, setZoom] = useState(initialZoom)
   const view = zoom ? Math.min(8000, t.duration) : t.duration
@@ -216,6 +218,7 @@ function Timeline({
   const counts = useMemo(() => t.events.filter((e) => e.side === 'minus').length, [t])
   const active = frame.event
   const pointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return
     const box = e.currentTarget.getBoundingClientRect()
     seek(start + Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * view)
   }
@@ -277,6 +280,7 @@ function Timeline({
         <b>{ms(at)}</b>
         <input
           aria-label="Paired position"
+          disabled={disabled}
           type="range"
           min={0}
           max={t.duration}
@@ -352,7 +356,7 @@ export function PairGenerator({ d }: Props) {
             <Activity />
             Timing preview
           </h2>
-          <span className="pair-tag">Simulation only</span>
+          <span className="pair-tag">Preview only</span>
         </div>
         {!q.result ? (
           <p>
@@ -386,13 +390,13 @@ export function PairGenerator({ d }: Props) {
               </button>
               <button
                 className="primary"
-                disabled={q.playing}
+                disabled={q.locked}
                 onClick={() => q.load({ ...q.result!.project, id: uid() })}
               >
                 Open in studio <ArrowRight size={16} />
               </button>
             </div>
-            {q.playing && <small>Pause the Studio simulation to open another project.</small>}
+            {q.locked && <small>Stop the current session to open another project.</small>}
           </>
         )}
       </section>
@@ -535,7 +539,7 @@ function PhaseEditor({ d }: Props) {
     )
   }
   return (
-    <fieldset key={i} disabled={q.playing} className="pp-editor stack">
+    <fieldset key={i} disabled={q.locked} className="pp-editor stack">
       <div className="row">
         <input
           aria-label="Paired phase name"
@@ -743,7 +747,7 @@ function Transfer({ d }: Props) {
       />
       <button
         className="secondary"
-        disabled={d.pairedProject.playing}
+        disabled={d.pairedProject.locked}
         onClick={() => input.current?.click()}
       >
         <Upload size={15} />
@@ -770,7 +774,7 @@ export function PairStudio({ d }: Props) {
         <div className="row wrap">
           <button
             className="secondary"
-            disabled={q.playing}
+            disabled={q.locked}
             onClick={() =>
               q.load({
                 ...q.starters[0],
@@ -800,11 +804,19 @@ export function PairStudio({ d }: Props) {
         </div>
         <div className="row wrap">
           {q.saved.some((s) => s.id === p.id) && (
-            <button className="textbtn" disabled={!!q.issues.length} onClick={() => q.save(true)}>
+            <button
+              className="textbtn"
+              disabled={q.locked || !!q.issues.length}
+              onClick={() => q.save(true)}
+            >
               Save copy
             </button>
           )}
-          <button className="primary" disabled={!!q.issues.length} onClick={() => q.save()}>
+          <button
+            className="primary"
+            disabled={q.locked || !!q.issues.length}
+            onClick={() => q.save()}
+          >
             <Save size={16} />
             Save to library
           </button>
@@ -816,34 +828,137 @@ export function PairStudio({ d }: Props) {
             className="pp-title"
             aria-label="Paired session title"
             value={p.title}
-            disabled={q.playing}
+            disabled={q.locked}
             maxLength={70}
             placeholder="Name this session"
             onChange={(e) => q.edit({ ...p, title: e.target.value })}
           />
-          <span className="pair-tag">Simulation only</span>
+          <span className="pair-tag">
+            {d.pair.studio
+              ? 'Live · ' + d.pair.state?.phase
+              : q.playing
+                ? 'Simulation'
+                : d.pair.live
+                  ? 'Pair connected'
+                  : 'Simulation only'}
+          </span>
         </div>
-        {t && <Timeline timeline={t} at={q.at} seek={q.seek} />}
+        {t && <Timeline timeline={t} at={q.at} seek={q.seek} disabled={!q.canSeek} />}
         <Issues list={q.issues} />
-        <div className="row wrap">
-          <button className="primary" onClick={q.toggle} disabled={!q.canPlay}>
-            {q.playing ? <Pause size={16} /> : <Play size={16} />}
-            {q.playing
-              ? 'Pause simulation'
-              : q.at && q.at !== t?.duration
-                ? 'Resume simulation'
-                : 'Play simulation'}
-          </button>
-          <button className="secondary" onClick={q.stop} disabled={!q.at && !q.playing}>
-            <Square size={13} />
-            Reset
-          </button>
-          <small>
-            {d.pair.playing
-              ? 'Stop Manual Drive to simulate this project.'
-              : 'Both tracks share one clock. No device commands.'}
-          </small>
-        </div>
+        {d.pair.live && (
+          <div className="paired-live-status">
+            <div>
+              <b>
+                {d.pair.studio
+                  ? d.pair.message
+                  : d.pair.requesting
+                    ? 'Waiting for confirmation…'
+                    : d.pair.playing
+                      ? 'Manual Drive is active'
+                      : d.pair.enabled
+                        ? 'AI Ultra + VacuGlide 2'
+                        : 'Waiting for both button feeds'}
+              </b>
+              <small>
+                {d.pair.studio
+                  ? d.pair.paused
+                    ? t && q.at >= t.duration
+                      ? 'Move the playhead before the end to resume.'
+                      : 'Resume both from ' + ms(q.at) + ' or move the playhead.'
+                    : d.pair.running
+                      ? 'Pause both to seek.'
+                      : 'Keep both power controls accessible.'
+                  : 'Live timing is unverified. Test without body contact. Positions are estimates.'}
+              </small>
+              {d.pair.studio?.drift !== undefined && (
+                <small>
+                  Clock difference ≈ {d.pair.studio.drift} ms · {d.pair.studio.sent} valve requests
+                  · {d.pair.studio.skipped} skipped ·{' '}
+                  {d.pair.valve === 'closed'
+                    ? 'Reported closed'
+                    : d.pair.valve === 'minus' || d.pair.valve === 'plus'
+                      ? 'Reported ' + strokeName(d.pair.valve)
+                      : 'Check valves'}
+                </small>
+              )}
+              {!d.pair.studio && d.pair.message && <small role="status">{d.pair.message}</small>}
+            </div>
+            <div className="row wrap">
+              {d.pair.studioBusy && (
+                <button
+                  className="secondary"
+                  disabled={d.pair.stopping}
+                  onClick={() => void d.stop()}
+                >
+                  <Square size={13} />
+                  Stop session
+                </button>
+              )}
+              {d.pair.running ? (
+                <button
+                  className="primary"
+                  disabled={d.pair.requesting}
+                  onClick={() => void d.pair.pauseStudio()}
+                >
+                  <Pause size={15} />
+                  Pause both
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={
+                    q.playing ||
+                    !t ||
+                    !!q.issues.length ||
+                    !d.pair.enabled ||
+                    d.pair.fault ||
+                    d.pair.playing ||
+                    d.pair.requesting ||
+                    (d.pair.busy && !d.pair.paused) ||
+                    !!(d.pair.paused && t && q.at >= t.duration)
+                  }
+                  onClick={q.startLive}
+                >
+                  <Play size={15} />
+                  {d.pair.paused
+                    ? 'Resume both'
+                    : d.pair.stopping
+                      ? 'Stopping…'
+                      : d.pair.studioBusy
+                        ? 'Preparing…'
+                        : 'Start both devices'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {!d.pair.studioBusy && (
+          <div className="row wrap">
+            <button
+              className={d.pair.live ? 'secondary' : 'primary'}
+              onClick={q.toggle}
+              disabled={!q.canPlay}
+            >
+              {q.playing ? <Pause size={16} /> : <Play size={16} />}
+              {q.playing
+                ? 'Pause simulation'
+                : q.at && q.at !== t?.duration
+                  ? 'Resume simulation'
+                  : 'Play simulation'}
+            </button>
+            <button className="secondary" onClick={q.stop} disabled={!q.at && !q.playing}>
+              <Square size={13} />
+              Reset
+            </button>
+            <small>
+              {d.pair.playing
+                ? 'Stop Manual Drive to play this project.'
+                : d.pair.live
+                  ? 'Simulation leaves both motors idle.'
+                  : 'Both tracks share one clock. No device commands.'}
+            </small>
+          </div>
+        )}
       </section>
       <section className="panel stack">
         <div className="apart">
@@ -853,7 +968,7 @@ export function PairStudio({ d }: Props) {
           </h2>
           <button
             className="secondary"
-            disabled={q.playing || p.steps.length >= 100}
+            disabled={q.locked || p.steps.length >= 100}
             onClick={() =>
               q.edit(
                 {
@@ -887,6 +1002,7 @@ export function PairStudio({ d }: Props) {
             {p.steps.map((s, k) => (
               <button
                 key={k}
+                disabled={!q.canSeek}
                 aria-label={'Paired phase ' + (k + 1)}
                 aria-pressed={k === i}
                 style={{ borderLeftColor: colors[k % 5] }}
@@ -918,7 +1034,12 @@ export function PairLibrary({ d }: Props) {
         <div className="apart">
           <Devices />
           {!starter && (
-            <button className="icon" aria-label={'Remove ' + p.title} onClick={() => setRemove(p)}>
+            <button
+              className="icon"
+              disabled={q.locked}
+              aria-label={'Remove ' + p.title}
+              onClick={() => setRemove(p)}
+            >
               <Trash2 size={15} />
             </button>
           )}
@@ -941,7 +1062,7 @@ export function PairLibrary({ d }: Props) {
         </div>
         <button
           className="secondary"
-          disabled={q.playing}
+          disabled={q.locked}
           onClick={() => q.load(starter ? { ...p, id: uid() } : p)}
         >
           <FolderOpen size={15} />

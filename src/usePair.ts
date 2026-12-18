@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { PairProject } from './pairProject.ts'
 import { type Device, type Saved } from './engine.ts'
 import { valves, type Stroke } from './glide.ts'
 import {
@@ -13,6 +14,8 @@ import {
 
 export type PairApi = {
   pairLink: (tokens: PairTokens, remember: boolean) => Promise<PairState>
+  pairStudio: (project: PairProject, at: number, resume: boolean) => Promise<PairState>
+  pairPause: () => Promise<PairState>
   pairStart: (v: PairValues) => Promise<PairState>
   pairUnlink: () => Promise<void>
   pairEdit: (v: PairValues) => Promise<void>
@@ -35,6 +38,7 @@ export function usePair(
   const [sim, setSim] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const [pending, setPending] = useState(false)
+  const [requesting, setRequesting] = useState(false)
   const [editing, setEditing] = useState(false)
   const [held, setHeld] = useState<Stroke | null>(null)
   const latest = useRef(-1)
@@ -52,10 +56,14 @@ export function usePair(
     api.pairListen(accept)
   }, [])
   const live = !!state
-  const playing = !!sim || state?.phase === 'running'
+  const studio = state?.studio
+  const studioBusy = requesting || !!studio
+  const paused = !!studio && state?.phase === 'paused'
+  const running = !!studio && state?.phase === 'running'
+  const playing = !!sim || (!studio && state?.phase === 'running')
   const fault = state?.phase === 'fault'
   const stopping = state?.phase === 'stopping'
-  const busy = pending || stopping || state?.phase === 'starting'
+  const busy = studioBusy || pending || stopping || state?.phase === 'starting'
   const engaged = live || trial || pending
   function simulate() {
     if (single || occupied || engaged) return false
@@ -212,6 +220,39 @@ export function usePair(
       return false
     }
   }
+  async function playStudio(project: PairProject, at: number) {
+    if (
+      !live ||
+      !enabled ||
+      requesting ||
+      playing ||
+      fault ||
+      pending ||
+      stopping ||
+      (studio && !paused)
+    )
+      return
+    setRequesting(true)
+    note('')
+    try {
+      accept(await api.pairStudio(project, Math.floor(at), paused))
+    } catch (e) {
+      fail(e)
+    } finally {
+      setRequesting(false)
+    }
+  }
+  async function pauseStudio() {
+    if (!running || requesting) return
+    setRequesting(true)
+    try {
+      accept(await api.pairPause())
+    } catch (e) {
+      fail(e)
+    } finally {
+      setRequesting(false)
+    }
+  }
   async function start() {
     if ((!live && !trial) || block || busy || playing || fault || (live && !enabled)) return
     const ticket = ++sequence.current
@@ -236,6 +277,13 @@ export function usePair(
   }
   return {
     state,
+    studio,
+    studioBusy,
+    requesting,
+    paused,
+    running,
+    playStudio,
+    pauseStudio,
     live,
     trial,
     simulate,

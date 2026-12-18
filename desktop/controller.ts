@@ -221,6 +221,151 @@ export class Controller {
     if (this.model === 'glide')
       check(valves(state) === 'closed', 'Verify both stroke valves are closed.')
   }
+  // Paired Studio owns a two-stage start. Neither member may start during
+  // upload. Script identifiers stay in the main process.
+  private checkTrack(state: any, mode: 'SYNC_SCRIPT_PLAYING' | 'SYNC_SCRIPT_PAUSED') {
+    check(
+      !!this.script &&
+        state.operationalMode === mode &&
+        state.syncScriptToken === this.script &&
+        state.syncScriptLoop === false &&
+        state.syncScriptOffsetTime === 0,
+      models[this.model] + ' changed script, mode, loop or offset.',
+    )
+  }
+  async prepareTrack(key: string, resume: boolean) {
+    check(
+      this.groupStop &&
+        !this.active &&
+        !this.uncertain &&
+        !this.loading &&
+        !this.stopping &&
+        this.model !== 'pump',
+      'Wait for both devices to stop.',
+    )
+    this.loading = true
+    this.buttonPaused = false
+    const ticket = ++this.ticket
+    const current = () =>
+      check(ticket === this.ticket && !!this.groupStop, 'Paired upload cancelled.')
+    try {
+      const before = await this.request('state')
+      current()
+      check(
+        this.idle(before.operationalMode) &&
+          (this.model !== 'glide' || valves(before) === 'closed'),
+        'Check the motor and valves before starting.',
+      )
+      const same =
+        this.currentKey === key &&
+        this.script &&
+        this.script === before.syncScriptToken &&
+        before.operationalMode === 'SYNC_SCRIPT_PAUSED'
+      if (resume) {
+        check(same, 'The paused script changed. Stop both and review the session.')
+        this.checkTrack(before, 'SYNC_SCRIPT_PAUSED')
+      } else {
+        if (!same) {
+          const form = new FormData()
+          form.append('file', new Blob([key], { type: 'application/json' }), 'session.funscript')
+          const uploaded = await this.request('sync-script/upload-funscript', form, 75000)
+          current()
+          check(
+            uploaded.operationalMode === 'SYNC_SCRIPT_PAUSED' &&
+              typeof uploaded.syncScriptToken === 'string' &&
+              uploaded.syncScriptToken.length,
+            models[this.model] + ' upload unconfirmed.',
+          )
+          this.script = uploaded.syncScriptToken
+          this.currentKey = key
+        }
+        await this.request('sync-script/loop', { loop: false })
+        current()
+        await this.request('sync-script/offset', { offsetTimeMs: 0 })
+        current()
+      }
+    } finally {
+      this.loading = false
+    }
+  }
+  async verifyTrack() {
+    const ticket = this.ticket
+    const state = await this.request('state', undefined, 2000)
+    check(ticket === this.ticket, 'Track check cancelled.')
+    this.checkTrack(state, 'SYNC_SCRIPT_PAUSED')
+    if (this.model === 'glide')
+      check(valves(state) === 'closed', 'Verify that both valves are closed.')
+    this.read(state)
+  }
+  async launchTrack(at: number, end: number, budget: ReturnType<typeof strokeBudget>) {
+    check(
+      this.groupStop &&
+        this.device.events &&
+        !this.active &&
+        !this.uncertain &&
+        !this.stopping &&
+        !this.loading &&
+        this.device.mode === 'SYNC_SCRIPT_PAUSED',
+      'Paired track unavailable.',
+    )
+    const ticket = ++this.ticket
+    this.loading = true
+    this.active = true
+    this.deadline = performance.now() + end - at
+    if (this.model === 'glide') this.sequence = { windows: [], offset: 0, end, budget }
+    try {
+      this.pendingStart = this.request('sync-script/start', { startTimeMs: at }, 3000)
+      const state = await this.pendingStart
+      check(ticket === this.ticket, 'Paired launch cancelled.')
+      this.checkTrack(state, 'SYNC_SCRIPT_PLAYING')
+      if (this.model === 'glide')
+        check(valves(state) === 'closed', 'Unexpected valve opening at launch.')
+      this.read(state)
+    } finally {
+      this.pendingStart = undefined
+      this.loading = false
+    }
+  }
+  async trackClock() {
+    const ticket = this.ticket,
+      revision = this.valveRevision
+    const sent = performance.now()
+    const state = await this.request('state', undefined, 1600)
+    const received = performance.now()
+    check(ticket === this.ticket && this.active && !this.manual, 'Playback interrupted.')
+    this.checkTrack(state, 'SYNC_SCRIPT_PLAYING')
+    const ms = state.syncScriptCurrentTime
+    check(Number.isSafeInteger(ms) && ms >= 0, models[this.model] + ' script time unavailable.')
+    if (revision === this.valveRevision && !this.hold?.pending && !this.hold?.released) {
+      if (this.model === 'glide')
+        check(valves(state) === (this.hold?.side ?? 'closed'), 'Unexpected valve state.')
+      this.read(state)
+    }
+    return { ms, mid: (sent + received) / 2, latency: (received - sent) / 2 }
+  }
+  pairPulse(side: Stroke, width: number) {
+    if (
+      !this.groupStop ||
+      this.model !== 'glide' ||
+      !this.sequence ||
+      this.manual ||
+      !this.active ||
+      this.hold ||
+      this.loading ||
+      this.stopping ||
+      this.uncertain ||
+      !this.device.events ||
+      this.device.mode !== 'SYNC_SCRIPT_PLAYING' ||
+      valves(this.device) !== 'closed' ||
+      performance.now() >= this.deadline ||
+      !this.sequence.budget.reserve(side)
+    )
+      return false
+    // openValve starts the close deadline on dispatch. A failed closure
+    // invokes groupStop and keeps the existing unconfirmed-stop interlock.
+    void this.openValve(side, width, true).catch(() => {})
+    return true
+  }
   watch() {
     this.monitor = setInterval(() => void this.poll(), this.model === 'pump' ? PUMP_POLL_MS : 3500)
     if (this.model !== 'pump') void this.events()
@@ -294,7 +439,13 @@ export class Controller {
     }
   }
   private async poll() {
-    if (this.polling || this.loading || this.stopping) return
+    if (
+      this.polling ||
+      this.loading ||
+      this.stopping ||
+      (this.groupStop && this.active && !this.manual)
+    )
+      return
     const ticket = this.ticket
     const revision = this.valveRevision
     this.polling = true

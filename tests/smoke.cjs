@@ -1131,8 +1131,29 @@ async function pairChecks() {
       const s = test.states[model]
       if (options.method === 'PUT') {
         test.writes.push(route)
-        const v = options.body ? JSON.parse(options.body) : {}
-        if (route === 'oscillate')
+        const v =
+          options.body instanceof FormData
+            ? JSON.parse(await options.body.get('file').text())
+            : options.body
+              ? JSON.parse(options.body)
+              : {}
+        if (route === 'sync-script/upload-funscript') {
+          if (!Array.isArray(v.actions) || Object.keys(v).length !== 1)
+            throw Error('Unexpected paired script content')
+          Object.assign(s, {
+            operationalMode: 'SYNC_SCRIPT_PAUSED',
+            syncScriptToken: 'test-' + model,
+            syncScriptLoop: true,
+            syncScriptCurrentTime: 0,
+          })
+        } else if (route === 'sync-script/loop') s.syncScriptLoop = v.loop
+        else if (route === 'sync-script/offset') s.syncScriptOffsetTime = v.offsetTimeMs
+        else if (route === 'sync-script/start') {
+          s.operationalMode = 'SYNC_SCRIPT_PLAYING'
+          s.requestedAt = v.startTimeMs
+          s.reference = performance.now() - s.requestedAt
+        } else if (route === 'sync-script/stop') s.operationalMode = 'SYNC_SCRIPT_PAUSED'
+        else if (route === 'oscillate')
           Object.assign(s, {
             operationalMode: 'OSCILLATOR_PLAYING',
             oscillatorTargetSpeed: v.speed,
@@ -1147,6 +1168,8 @@ async function pairChecks() {
           s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
         else throw Error('Unexpected command')
       }
+      if (s.operationalMode === 'SYNC_SCRIPT_PLAYING')
+        s.syncScriptCurrentTime = Math.round(performance.now() - s.reference)
       return Response.json(s)
     }
   })
@@ -1213,6 +1236,56 @@ async function pairChecks() {
   await win.keyboard.press('Escape')
   await button('Start both').waitFor()
   assert.equal(await app.evaluate(() => globalThis.dualTest.dialogs), 3)
+  await size(1360, 910)
+  await tap('Session studio')
+  await app.evaluate(() => {
+    globalThis.dualTest.accept = false
+  })
+  await tap('Start both devices')
+  await win.getByText('Paired session cancelled.', { exact: true }).waitFor()
+  assert.ok(
+    !(await app.evaluate(() => globalThis.dualTest.writes.some((v) => v.includes('upload')))),
+  )
+  await app.evaluate(() => {
+    globalThis.dualTest.accept = true
+  })
+  await tap('Start both devices')
+  await button('Pause both').waitFor()
+  assert.ok(await scrub.isDisabled())
+  await win.locator('header .badge').blur()
+  await snap('studio-both-live')
+  await tap('Manual Drive')
+  await button('Open session').waitFor()
+  await tap('Open session')
+  await tap('Pause both')
+  await button('Resume both').waitFor()
+  await scrub.fill('17100')
+  await scrub.blur()
+  await snap('studio-both-paused')
+  await tap('Resume both')
+  await button('Pause both').waitFor()
+  assert.deepEqual(
+    await app.evaluate(() => Object.values(globalThis.dualTest.states).map((s) => s.requestedAt)),
+    [17100, 17100],
+  )
+  assert.equal(
+    await app.evaluate(() => globalThis.dualTest.writes.filter((p) => p.includes('upload')).length),
+    2,
+  )
+  await tap('Dashboard')
+  await win.keyboard.press('Escape')
+  await tap('Session studio')
+  await button('Start both devices').waitFor()
+  assert.ok(
+    await app.evaluate(() =>
+      Object.values(globalThis.dualTest.states).every(
+        (s) => s.operationalMode === 'SYNC_SCRIPT_PAUSED',
+      ),
+    ),
+  )
+  console.log(
+    'PASS: paired live transport with fake devices, cancellation, upload, locked controls, paused seek and stop',
+  )
   await tap('Settings')
   await tap('Disconnect pair')
   await button('Pair two devices').waitFor()
@@ -1248,10 +1321,8 @@ async function pairChecks() {
   assert.equal(await app.evaluate(() => globalThis.dualTest.writes.length), beforeLink)
   await win.reload()
   await win.locator('.hero h2').waitFor()
-  await win.locator('.dash .pair-shortcut').waitFor()
-  await tap('Pair two devices')
-  await win.locator('.pair-setup').waitFor()
-  await tap('Back to one device')
+  assert.equal(await win.locator('.dash .pair-shortcut').count(), 0)
+  await tap('Settings')
   await win
     .locator('.connection-panel .pair-shortcut')
     .getByText(/Both tokens saved/)

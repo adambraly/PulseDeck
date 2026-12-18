@@ -307,3 +307,24 @@
     grid-template-columns: 125px minmax(0, 1fr);
   }
 }
+.paired-live-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.paired-live-status small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.paired-live-status b {
+  font-size: 14px;
+}
+.pp-chart:has(input:disabled) .pp-draw {
+  cursor: default;
+}

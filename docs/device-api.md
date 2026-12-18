@@ -6,7 +6,7 @@
 
 For an AI Ultra, the app can check which script is loaded, whether it is playing and how far its clock has advanced. The public response has no field for the measured physical position of the moving part. The VacuPump has a different interface and does return a pressure measurement.
 
-[Paired Mode](paired-devices.md) maintains an independent connection and button stream for each device. It checks both states before issuing separate motor commands. The timing diagram uses planned travel and does not read physical position or pressure.
+[Paired Mode](paired-devices.md) maintains an independent connection and button stream for each device. It checks both states before issuing separate motor commands. In [paired Studio playback](paired-devices.md#live-session-studio), each device gets its own motion file. PulseDeck compares the two reported script times, verifies the loaded script identifiers and schedules valve commands locally. The timing diagram uses planned travel and does not read physical position or pressure.
 
 ## Start with a single seek
 

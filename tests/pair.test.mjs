@@ -5,7 +5,7 @@ import { Controller } from '../desktop/controller.ts'
 import { PairController } from '../desktop/pair.ts'
 import { defaults } from '../src/engine.ts'
 import { pairLimits, pairCommands, initialPair } from '../src/paired.ts'
-import { generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
+import { compilePair, generatePair, planPair, pairPrompts } from '../src/pairProject.ts'
 
 const limits = pairLimits({ limits: defaults, glideLimits: { ...defaults, speed: 30 } })
 const initial = initialPair(limits)
@@ -14,7 +14,10 @@ function fake(t) {
     states = [],
     feeds = {},
     fail = new Set(),
-    defer = {}
+    defer = {},
+    uploads = {},
+    starts = [],
+    skew = {}
   let pair
   const member = (name) => {
     const ultra = name === 'ultra'
@@ -50,7 +53,12 @@ function fake(t) {
         assert.ok(u.pathname.startsWith(prefix))
         const route = u.pathname.slice(prefix.length)
         const key = name + '/' + route
-        const body = options.body ? JSON.parse(options.body) : undefined
+        const body =
+          options.body instanceof FormData
+            ? JSON.parse(await options.body.get('file').text())
+            : options.body
+              ? JSON.parse(options.body)
+              : undefined
         log.push(key)
         if (fail.has(key)) return new Response(null, { status: 502 })
         if (defer[key]) await defer[key]
@@ -61,7 +69,22 @@ function fake(t) {
             deviceType: ultra ? 'autoblow-ultra' : 'vacuglide',
             firmwareVersion: 'fake',
           })
-        if (route === 'oscillate')
+        if (route === 'sync-script/upload-funscript') {
+          uploads[name] = body
+          Object.assign(state, {
+            operationalMode: 'SYNC_SCRIPT_PAUSED',
+            syncScriptToken: 'mock-script-' + name,
+            syncScriptLoop: true,
+            syncScriptCurrentTime: 0,
+          })
+        } else if (route === 'sync-script/offset') state.syncScriptOffsetTime = body.offsetTimeMs
+        else if (route === 'sync-script/loop') state.syncScriptLoop = body.loop
+        else if (route === 'sync-script/start') {
+          starts.push([name, body.startTimeMs])
+          state.operationalMode = 'SYNC_SCRIPT_PLAYING'
+          state.base = performance.now() - body.startTimeMs
+        } else if (route === 'sync-script/stop') state.operationalMode = 'SYNC_SCRIPT_PAUSED'
+        else if (route === 'oscillate')
           Object.assign(state, {
             operationalMode: 'OSCILLATOR_PLAYING',
             oscillatorTargetSpeed: body.speed,
@@ -78,6 +101,9 @@ function fake(t) {
         else if (route === 'valve/stroke-minus') state.strokeMinusValve = body.valveState
         else if (route === 'valve/stroke-plus') state.strokePlusValve = body.valveState
         else assert.equal(route, 'state')
+        if (state.operationalMode === 'SYNC_SCRIPT_PLAYING')
+          state.syncScriptCurrentTime =
+            Math.round(performance.now() - state.base) + (skew[name] ?? 0)
         return Response.json(state)
       },
     )
@@ -94,7 +120,7 @@ function fake(t) {
   function button(name) {
     feeds[name].enqueue(new TextEncoder().encode('event: pause-button-pressed\r\ndata: {}\r\n\r\n'))
   }
-  return { pair, connect, button, log, states, fail, defer, feeds }
+  return { pair, connect, button, log, states, fail, defer, feeds, uploads, starts, skew }
 }
 
 test('independent model limits, numeric validation and shared timer', () => {
@@ -228,5 +254,126 @@ test('shared timer is not extended by slider edits', async (t) => {
   await wait(400)
   await pair.edit({ ...initial, glide: 25, seconds: 1 })
   await wait(780)
+  assert.ok(pair.idle)
+})
+
+const program = () => compilePair(generatePair(pairPrompts[0][1], limits).project, limits)
+const permit = () => true
+test('Studio verifies both paused tracks before starting, uses two files, and coordinates pause and seek', async (t) => {
+  const { pair, connect, log, states, starts, uploads } = fake(t)
+  await connect()
+  const p = program()
+  await pair.playStudio(p, 0, false, permit)
+  assert.equal(pair.snapshot().phase, 'running')
+  for (const m of ['ultra', 'glide']) {
+    assert.deepEqual(Object.keys(uploads[m]), ['actions'])
+    assert.equal(uploads[m].actions.at(-1).at, p.end)
+    assert.equal(states[m].syncScriptLoop, false)
+    assert.equal(states[m].syncScriptOffsetTime, 0)
+    assert.ok(log.indexOf(m + '/sync-script/offset') < log.indexOf('ultra/sync-script/start'))
+  }
+  assert.notDeepEqual(uploads.ultra, uploads.glide)
+  await assert.rejects(pair.edit(initial))
+  await assert.rejects(pair.stroke('minus'))
+  await pair.pauseStudio()
+  assert.ok(pair.paused)
+  assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  await assert.rejects(pair.start(initial, limits))
+  await assert.rejects(pair.playStudio({ ...p, identity: 'changed' }, 1000, true, permit))
+  await pair.playStudio(p, 5200, true, permit)
+  assert.deepEqual(starts.slice(-2), [
+    ['ultra', 5200],
+    ['glide', 5200],
+  ])
+  assert.equal(log.filter((k) => k.endsWith('upload-funscript')).length, 2)
+  await wait(60)
+  assert.equal(states.glide.strokeMinusValve, false)
+  await pair.stop()
+  assert.equal(pair.snapshot().studio, undefined)
+})
+test('a delayed second upload cannot start motion after Stop', async (t) => {
+  const { pair, connect, defer, starts } = fake(t)
+  await connect()
+  let unblock
+  defer['glide/sync-script/upload-funscript'] = new Promise((r) => (unblock = r))
+  const pending = pair.playStudio(program(), 0, false, permit)
+  await wait(20)
+  await pair.stop()
+  unblock()
+  await assert.rejects(pending)
+  assert.deepEqual(starts, [])
+})
+test('failed upload never starts either motor, failed launch stops both', async (t) => {
+  const { pair, connect, fail, starts, states, log } = fake(t)
+  await connect()
+  fail.add('glide/sync-script/upload-funscript')
+  await assert.rejects(pair.playStudio(program(), 0, false, permit))
+  assert.equal(starts.length, 0)
+  fail.clear()
+  fail.add('ultra/sync-script/start')
+  await assert.rejects(pair.playStudio(program(), 0, false, permit))
+  assert.equal(states.glide.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.ok(log.includes('ultra/sync-script/stop') && log.includes('glide/sync-script/stop'))
+})
+test('Studio closes an in-flight valve on pause and does not replay that cue on rewind', async (t) => {
+  const { pair, connect, states, log } = fake(t)
+  await connect()
+  const p = program()
+  await pair.playStudio(p, 850, false, permit)
+  await wait(225)
+  assert.equal(states.glide.strokeMinusValve, true)
+  await pair.pauseStudio()
+  assert.equal(states.glide.strokeMinusValve, false)
+  const count = log.filter((k) => k.startsWith('glide/valve')).length
+  await pair.playStudio(p, 850, true, permit)
+  await wait(235)
+  assert.equal(log.filter((k) => k.startsWith('glide/valve')).length, count)
+  assert.equal(pair.snapshot().studio.skipped, 1)
+  await pair.stop()
+})
+test('starting with clock skew stops both without opening a valve', async (t) => {
+  const { pair, connect, skew, states, log } = fake(t)
+  await connect()
+  skew.glide = 420
+  await assert.rejects(pair.playStudio(program(), 0, false, permit), /clocks differ/)
+  assert.ok(pair.idle)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.ok(!log.some((k) => k.startsWith('glide/valve')))
+})
+test('mid-run clock drift cancels future cues and closes both valves', async (t) => {
+  const { pair, connect, skew, states } = fake(t)
+  await connect()
+  await pair.playStudio(program(), 0, false, permit)
+  skew.ultra = 530
+  await wait(1780)
+  assert.ok(pair.idle)
+  assert.match(pair.snapshot().message, /clocks differ/)
+  assert.equal(states.glide.strokeMinusValve, false)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+})
+test('changed script after pause prevents a restart', async (t) => {
+  const { pair, connect, states, starts } = fake(t)
+  await connect()
+  const p = program()
+  await pair.playStudio(p, 0, false, permit)
+  await pair.pauseStudio()
+  states.ultra.syncScriptToken = 'different-script'
+  await assert.rejects(pair.playStudio(p, 2500, true, permit), /paused script changed/)
+  assert.equal(starts.length, 2)
+  assert.ok(pair.idle)
+})
+test('button and failed stop interrupt an active script, neither can resume implicitly', async (t) => {
+  const { pair, connect, button, fail, starts, states } = fake(t)
+  await connect()
+  await pair.playStudio(program(), 0, false, permit)
+  fail.add('glide/sync-script/stop')
+  button('ultra')
+  await wait(60)
+  assert.equal(states.ultra.operationalMode, 'SYNC_SCRIPT_PAUSED')
+  assert.deepEqual(pair.snapshot().faults, ['glide'])
+  await assert.rejects(pair.playStudio(program(), 0, false, permit))
+  fail.clear()
+  await pair.stop()
+  assert.equal(starts.length, 2)
   assert.ok(pair.idle)
 })

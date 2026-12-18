@@ -17,6 +17,7 @@ import { pulseLabel, type Stroke, type Automation } from '../src/glide.ts'
 import { hasValves } from '../src/profiles.ts'
 import { strokeName, ruleLabel } from '../src/glide.ts'
 import { Controller } from './controller.ts'
+import { compilePair, type PairProject } from '../src/pairProject.ts'
 import { PairController } from './pair.ts'
 import {
   offline,
@@ -47,6 +48,7 @@ import {
 } from '../src/engine.ts'
 let win: BrowserWindow, db: DatabaseSync, controller: Controller | undefined
 let pair: PairController | undefined
+let studioApproval: string | undefined
 let pairApproval: PairValues | undefined
 const confirmations = new LiveConfirmations()
 let linking = false,
@@ -110,6 +112,7 @@ function createController(model: Model, token: string) {
 function disconnect() {
   pair?.close()
   pair = undefined
+  studioApproval = undefined
   pairApproval = undefined
   confirmations.reset()
   controller?.close()
@@ -184,6 +187,7 @@ async function init() {
     }
   })
   const lock = () => {
+    studioApproval = undefined
     pairApproval = undefined
     confirmations.reset()
     stopNow()
@@ -266,7 +270,10 @@ async function init() {
     const s = JSON.stringify(copy)
     check(s.length < 50000000, 'Library full. Export and remove some sessions.')
     put('app', s)
-    if (confirmations.everyStart !== copy.confirmEveryStart) pairApproval = undefined
+    if (confirmations.everyStart !== copy.confirmEveryStart) {
+      pairApproval = undefined
+      studioApproval = undefined
+    }
     confirmations.everyStart = copy.confirmEveryStart === true
   })
   handle('forget', (model: Model) => {
@@ -347,8 +354,10 @@ async function init() {
             offline(state.glide) ||
             !state.ultra.events ||
             !state.glide.events
-          )
+          ) {
             pairApproval = undefined
+            studioApproval = undefined
+          }
           if (!win.isDestroyed() && !win.webContents.isDestroyed())
             win.webContents.send('pair-notice', state)
         },
@@ -382,6 +391,88 @@ async function init() {
     } finally {
       linking = false
     }
+  })
+  handle('pair-studio', async (project: PairProject, at: number, resume: boolean) => {
+    const current = pair
+    if (!current || linking || confirming || closing || Date.now() - lastBeat > 5000)
+      throw Error('Pair unavailable.')
+    check(
+      typeof resume === 'boolean' && (resume ? current.paused : current.idle),
+      'Stop both before switching sessions.',
+    )
+    const readLimits = () => {
+      const data = JSON.parse(get('app') || 'null') as Saved | null
+      if (!data) throw Error('Check saved device limits.')
+      return pairLimits(data)
+    }
+    const limits = readLimits()
+    const program = compilePair(project, limits)
+    check(
+      Number.isSafeInteger(at) && at >= 0 && at < program.end,
+      'Choose a time within the paired session.',
+    )
+    const ticket = ++epoch
+    const valid = () =>
+      current === pair &&
+      ticket === epoch &&
+      !closing &&
+      Date.now() - lastBeat < 5000 &&
+      JSON.stringify(limits) === JSON.stringify(readLimits())
+    confirming = true
+    try {
+      if (confirmations.everyStart || studioApproval !== program.identity) {
+        const count = program.events.filter((e) => e.start >= at)
+        const minus = count.filter((e) => e.side === 'minus').length
+        const answer = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Paired Session Studio',
+          message: resume ? 'Resume both devices?' : 'Start both devices?',
+          detail: [
+            'From ' + clock(at) + ' of ' + clock(program.end) + ' · AI Ultra + VacuGlide 2',
+            'Ultra limit ' +
+              limits.ultra.speed +
+              '% · Travel ' +
+              limits.ultra.low +
+              '–' +
+              limits.ultra.high +
+              '% · Glide limit ' +
+              limits.glide.speed +
+              '%',
+            'Planned requests · Stroke − ×' +
+              minus +
+              ' · Stroke + ×' +
+              (count.length - minus) +
+              (count.length
+                ? ' · Up to ' + count.reduce((n, e) => Math.max(n, e.end - e.start), 0) + ' ms each'
+                : ''),
+            '',
+            'PulseDeck sends two motor scripts to Autoblow (stored for 9 days) and sets both sync offsets to zero. Valve timing follows estimated script time. Late requests can be skipped. Actual position and suction are not measured.',
+            '',
+            'Hardware timing is unverified. Test without body contact and keep both power controls in reach. A network failure can leave a motor running or a valve open.',
+          ].join('\n'),
+          buttons: ['Cancel', resume ? 'Resume both' : 'Start both'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        check(answer.response === 1, 'Paired session cancelled.')
+      }
+      check(valid(), 'Paired start cancelled.')
+      await current.playStudio(program, at, resume, valid)
+      if (valid() && current.active && !confirmations.everyStart) studioApproval = program.identity
+      return current.snapshot()
+    } catch (error) {
+      studioApproval = undefined
+      throw error
+    } finally {
+      confirming = false
+    }
+  })
+  handle('pair-pause', async () => {
+    const current = pair
+    if (!current || closing) throw Error('Pair unavailable.')
+    ++epoch
+    await current.pauseStudio()
+    return current.snapshot()
   })
   handle('pair-start', async (values: PairValues) => {
     const current = pair

@@ -16,7 +16,7 @@ Choose **Pair two devices** at the top of **Settings** or in the device menu bes
 
 ## Connect, adjust and stop
 
-1. Choose **Pair two devices**. The shortcut also appears on the idle AI Ultra or VacuGlide 2 Dashboard when both tokens are saved. An idle connection to either model can stay open while you add the other.
+1. Choose **Pair two devices**. An idle connection to either model can stay open while you add the other.
 2. Check each card for a saved token and enter any missing tokens. **Remember new tokens** is optional and uses Windows encryption after both devices pass connection checks. Existing tokens can be replaced in single-device Settings. Choose **Connect pair** to open Manual Drive with both motors idle.
 3. Select the two speeds independently. For Ultra travel, drag the endpoints or choose **Low**, **Middle**, **High** or **Full** within the permitted range. **Shared timer** starts off. Its maximum is the shorter of five minutes and the two session limits.
 4. Choose **Start both**. PulseDeck checks both button feeds, idle states and closed VacuGlide valves before sending the two commands. The first paired start needs its own approval. An approval for one device cannot authorize a pair.
@@ -38,6 +38,20 @@ A supported pause, mode or speed-down button event on either device requests bot
 5. **Play simulation** runs only the timeline. **Reset** returns to zero. You can open Dashboard during the simulation to view both planned speeds and the active phase. Stop Manual Drive before starting the simulation.
 
 [![Paired Library with saved sessions and three starters](screenshots/paired-library.png)](screenshots/paired-library.png)
+
+## Live Session Studio
+
+Use **Settings → Pair two devices → Connect pair**. Open a paired project in Studio. Simulation remains available with both motors idle. Choose **Start both devices** to request live playback. The confirmation describes the run, the device limits and planned valve openings. A new project or changed limits require a new confirmation. **Confirm every live start** also asks on resume.
+
+[![Paired Session Studio showing both clocks and the pause control in a simulated hardware test](screenshots/paired-live.png)](screenshots/paired-live.png)
+
+*This screenshot uses two simulated service connections. Physical timing has not been verified.*
+
+- **Before motion** — PulseDeck checks both button feeds, validates the project against both sets of limits and confirms idle devices and closed valves. Only the two motor tracks are sent as scripts to Autoblow. The app verifies the identifiers of both paused scripts and disables looping. Both sync offsets are set to zero and can stay at zero after playback. The service retains uploads for [nine days](https://developers.autoblow.com/guides/mcp/).
+- **During playback** — Both starts request the same timestamp. The displayed clock difference estimates the gap from concurrent time readings, with an allowance for request travel time. PulseDeck checks again about every 1.5 seconds. A difference over 250 ms, a clock jump or stall, a slow or missing response, a different script or an interrupted button feed requests a stop on both devices. These are software checks. They cannot establish mechanical synchronization.
+- **Valve timing** — Openings use planned Ultra travel and the reported Ultra clock. Scheduling waits for both starts and the first clock check. An opening can be skipped if the window has passed, the previous valve is still busy, the timing is uncertain or a count limit is reached. This can include the first cue at zero. Late requests never extend the scheduled close time. The counters report requests sent and cues skipped during playback.
+- **Pause and seek** — **Pause both** requests two stops and checks valve closure. Scrub while paused or select a phase. **Resume both** verifies the same scripts and starts both from the selected point. Skipped sections are not replayed on resume. Rewinding does not trigger an already attempted opening a second time. Counts and elapsed run time remain in effect until a full stop.
+- **End the session** — Use **Stop session**, **Stop both** or `Esc` to clear the paused state and enable editing. A supported stop event from either device ends both tracks. It cannot restart them. Check each device independently if the app reports an unconfirmed stop.
 
 ## Reading Timing preview
 
@@ -65,4 +79,4 @@ The [manufacturer’s script timing guide](https://developers.autoblow.com/guide
 
 The [Ultra API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) reports the oscillator settings and script time. The [VacuGlide API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) reports motor speed and valve states. Neither supplies the physical measurements needed to verify the Ultra’s position and the pressure at that position. Starts and stops use separate network commands and may occur at different times.
 
-Live paired control covers manual adjustments only. The paired project player is a local simulation. The app cannot verify physical arrival, valve response delay or pressure at a requested endpoint. A successful timing check only establishes that the planned requests fit. Media Center supports a single device.
+Live control uses the manufacturer’s separate network connections. The app cannot verify physical arrival, valve response delay or pressure at a requested endpoint. A successful timing check only establishes that the planned requests fit. Media Center supports a single device.

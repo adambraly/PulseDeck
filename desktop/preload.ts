@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('pulse', {
   save: call('save'),
   pairLink: call('pair-link'),
   pairUnlink: call('pair-unlink'),
+  pairStudio: call('pair-studio'),
+  pairPause: call('pair-pause'),
   pairStart: call('pair-start'),
   pairEdit: call('pair-edit'),
   pairStroke: call('pair-stroke'),

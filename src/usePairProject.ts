@@ -11,11 +11,13 @@ import {
 } from './pairProject.ts'
 import { type PairLimits } from './paired.ts'
 
-// Local playback deliberately has no access to the hardware bridge.
+import type { usePair } from './usePair.ts'
+// Simulation and the reported live playhead share rendering, never a start action.
 export function usePairProject(
   limits: PairLimits,
   engaged: boolean,
   blocked: boolean,
+  pair: ReturnType<typeof usePair>,
   data: Saved,
   patch: (s: Partial<Saved>) => void,
   note: (s: string) => void,
@@ -46,7 +48,33 @@ export function usePairProject(
   const duration = timeline?.duration ?? 0
   const index = Math.max(0, timeline?.spans.findLastIndex((s) => at >= s.start) ?? 0)
   const issues = timeline?.issues ?? [issue]
-  const canPlay = !!timeline && !issues.length && !blocked && engaged
+  const locked = playing || pair.studioBusy
+  const canSeek = !pair.studioBusy || (pair.paused && !pair.requesting)
+  const canPlay = !!timeline && !issues.length && !blocked && engaged && !pair.studioBusy
+  const liveRef = useRef(false)
+  useEffect(() => {
+    const s = pair.studio
+    if (!s) {
+      if (liveRef.current) {
+        setAt(0)
+        select(0)
+      }
+      liveRef.current = false
+      return
+    }
+    liveRef.current = true
+    setPlaying(false)
+    const sync = () =>
+      setAt(Math.min(s.duration, s.at + (pair.running ? Math.max(0, Date.now() - s.stamp) : 0)))
+    sync()
+    if (!pair.running) return
+    const timer = setInterval(sync, 60)
+    return () => clearInterval(timer)
+  }, [pair.running, pair.paused, pair.running ? pair.studio?.stamp : !!pair.studio])
+  function startLive() {
+    if (playing || blocked || !timeline || issues.length || !engaged) return
+    void pair.playStudio(project, at >= duration ? 0 : at)
+  }
   const [seed, setSeed] = useState(23)
   function prompt(text: string) {
     setRequest(text)
@@ -69,12 +97,14 @@ export function usePairProject(
     select(0)
   }
   function seek(ms: number) {
+    if (!canSeek) return
     const t = clamp(ms, 0, duration)
     stamp.current = performance.now() - t
     setAt(t)
     select(Math.max(0, timeline?.spans.findLastIndex((s) => t >= s.start) ?? 0))
   }
   function jump(i: number) {
+    if (!canSeek) return
     if (timeline) seek(timeline.spans[i].start)
     else {
       setAt(project.steps.slice(0, i).reduce((t, s) => t + s.secs * 1000, 0))
@@ -113,10 +143,10 @@ export function usePairProject(
     return () => clearInterval(id)
   }, [playing, canPlay, duration])
   useEffect(() => {
-    if (playing) select(index)
-  }, [index, playing])
+    if (playing || pair.studio) select(index)
+  }, [index, playing, !!pair.studio])
   function load(p: PairProject, discard = false) {
-    if (playing) return
+    if (locked) return
     if (dirty && !discard) {
       setPending(p)
       return
@@ -128,7 +158,7 @@ export function usePairProject(
     go(1)
   }
   function edit(p: PairProject, i = selected) {
-    if (playing) return
+    if (locked) return
     const k = clamp(i, 0, p.steps.length - 1)
     if (
       p.steps !== project.steps &&
@@ -147,7 +177,7 @@ export function usePairProject(
     edit({ ...project, steps: project.steps.map((s, i) => (i === selected ? { ...s, ...v } : s)) })
   }
   function save(copy = false) {
-    if (!timeline || issues.length) return
+    if (locked || !timeline || issues.length) return
     const next = copy
       ? { ...project, id: uid(), title: project.title.slice(0, 64) + ' copy' }
       : { ...project, id: draft ? project.id : uid() }
@@ -160,6 +190,7 @@ export function usePairProject(
     note('Saved to paired projects.')
   }
   function remove(id: string) {
+    if (locked) return
     patch({ pairedProjects: saved.filter((s) => s.id !== id) })
     if (project.id === id) setDirty(true)
   }
@@ -187,6 +218,9 @@ export function usePairProject(
     index,
     at,
     playing,
+    locked,
+    canSeek,
+    startLive,
     seek,
     jump,
     stop,

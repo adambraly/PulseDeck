@@ -275,7 +275,13 @@ export function planPair(p: PairProject, l: PairLimits): Schedule {
   // explain conflicts without silently clipping the prompt or moving a device.
   const motion = compile(
     up,
-    { ...defaults, speed: 100, low: 0, high: 100, minutes: 120 },
+    {
+      ...defaults,
+      speed: 100,
+      low: up.phases[0].shape === 'Break' ? l.ultra.low : 0,
+      high: 100,
+      minutes: 120,
+    },
     'ultra',
   ).actions!
   const spans: Span[] = [],
@@ -713,3 +719,56 @@ export function generatePair(input: string, l: PairLimits, seed = 23) {
   ]
   return { project: result, summary }
 }
+// Resolve the editable project again in the main process. Only the two
+// action arrays are uploaded. Titles, caps and valve schedules stay local.
+export function compilePair(project: PairProject, limits: PairLimits) {
+  const timeline = planPair(project, limits)
+  check(!timeline.issues.length, timeline.issues[0] || 'Check paired timing.')
+  const { glide, up } = validateProject(project)
+  const ultra = compile(up, limits.ultra, 'ultra').actions!
+  const target: Plan = {
+    id: project.id,
+    title: project.title,
+    theme: 0,
+    forModel: 'glide',
+    phases: glide.map(({ valve: _, ...s }) => s),
+  }
+  if (project.glideFloor)
+    target.glideRules = { minSpeed: project.glideFloor, maxSpeed: limits.glide.speed }
+  const motor = compile(target, limits.glide, 'glide').actions!
+  check(
+    ultra.length === timeline.motion.length &&
+      ultra.every((pt, i) => pt.at === timeline.motion[i].at && pt.pos === timeline.motion[i].pos),
+    'Check the first travel range or hold before pairing.',
+  )
+  for (const [track, cap] of [
+    [ultra, 4 * limits.ultra.speed],
+    [motor, 6 * limits.glide.speed],
+  ] as const) {
+    check(
+      track[0].at === 0 && track.at(-1)?.at === timeline.duration,
+      'Paired tracks need the same duration.',
+    )
+    for (let i = 1; i < track.length; i++) {
+      const dt = track[i].at - track[i - 1].at
+      check(
+        dt >= 70 && Math.abs(track[i].pos - track[i - 1].pos) * 1000 <= cap * dt,
+        'A track exceeds its speed or timing limit.',
+      )
+    }
+  }
+  check(
+    ultra.every((point) => point.pos >= limits.ultra.low && point.pos <= limits.ultra.high),
+    'Ultra travel exceeds your current limits.',
+  )
+  return {
+    keys: { ultra: JSON.stringify({ actions: ultra }), glide: JSON.stringify({ actions: motor }) },
+    end: timeline.duration,
+    maxRunMs: Math.min(limits.ultra.minutes, limits.glide.minutes) * 60000,
+    events: timeline.events,
+    caps: project.caps ?? {},
+    omitted: timeline.omitted,
+    identity: JSON.stringify([project, limits]),
+  }
+}
+export type PairProgram = ReturnType<typeof compilePair>

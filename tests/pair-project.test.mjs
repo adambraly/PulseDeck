@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { defaults } from '../src/engine.ts'
 import {
+  compilePair,
   generatePair,
   pairFrame,
   pairPrompts,
@@ -118,4 +119,30 @@ test('Two speed ceilings, independent caps and base semantics stay separate', ()
   assert.equal(capped.steps[0].speed, 15)
   assert.equal(capped.caps.minusTotal, 2)
   assert.match(planPair(capped, l).issues.join(' '), /count limit/)
+})
+test('live pair export validates both limits, first holds, window conflicts and action rates', () => {
+  const p = make(0)
+  assert.throws(() => compilePair(make(1, full), full), /closure gap/)
+  assert.throws(() => compilePair(p, { ...l, glide: { ...l.glide, speed: 10 } }), /Glide speed/)
+  assert.throws(() => compilePair(p, { ...l, ultra: { ...l.ultra, low: 25 } }), /Outside Ultra/)
+  p.steps[0] = { ...p.steps[0], shape: 'Break', top: 'off', bottom: 'off' }
+  const program = compilePair(p, l)
+  assert.equal(JSON.parse(program.keys.ultra).actions[0].pos, l.ultra.low)
+  for (const preset of pairStarters(l)) {
+    const run = compilePair(preset, l)
+    for (const [device, data] of Object.entries(run.keys)) {
+      const { actions } = JSON.parse(data)
+      assert.equal(actions.at(-1).at, run.end)
+      assert.ok(
+        actions
+          .slice(1)
+          .every(
+            (v, i) =>
+              v.at - actions[i].at >= 70 &&
+              Math.abs(v.pos - actions[i].pos) * 1000 <=
+                (device === 'ultra' ? 4 : 6) * l[device].speed * (v.at - actions[i].at),
+          ),
+      )
+    }
+  }
 })
