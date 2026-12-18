@@ -142,6 +142,29 @@ function Preferences({ d }: { d: Deck }) {
             Open timing folder <ArrowRight size={14} />
           </button>
           <div className="apart">
+            Automatic Network Check
+            <Switch
+              name="Automatic Network Check"
+              checked={!!d.pair.networkEnabled}
+              disabled={
+                !d.pair.logEnabled ||
+                d.pair.networkEnabled === undefined ||
+                d.pair.changingLog ||
+                (d.pair.live && d.pair.state?.phase !== 'idle') ||
+                d.pair.requesting
+              }
+              on={d.pair.setNetwork}
+            />
+          </div>
+          <p>
+            {!d.pair.logEnabled && 'Enable paired timing logs first. '}
+            Compare device replies with the router, Cloudflare and Autoblow every two seconds during
+            live paired runs. Reports stay with the last five timing logs. No extra device requests.
+          </p>
+          <button className="textbtn fit" onClick={d.pair.openReports}>
+            Open network reports <ArrowRight size={14} />
+          </button>
+          <div className="apart">
             Reduce animation{' '}
             <Switch
               name="Reduce animation"

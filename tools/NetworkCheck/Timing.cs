@@ -15,7 +15,7 @@ internal sealed record ClockCheck(int Run, int Id, string Result, int? Lead, int
 
 // Read only the numeric timing fields and known labels. Files can grow, be
 // rotated by PulseDeck, or end in a partial line while a session is running.
-internal sealed class TimingReader(string directory, DateTimeOffset from)
+internal sealed class TimingReader(string directory, DateTimeOffset from, string? onlyFile = null)
 {
     internal readonly List<DeviceReply> Replies = [];
     internal readonly Dictionary<int, (DateTimeOffset Time, string Reason)> Stops = [];
@@ -48,6 +48,7 @@ internal sealed class TimingReader(string directory, DateTimeOffset from)
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) { ReadError = true; return; }
             foreach (var file in new DirectoryInfo(directory).EnumerateFiles("paired-*.jsonl").OrderBy(f => f.Name))
             {
+                if (onlyFile != null && file.Name != onlyFile) continue;
                 if (!Regex.IsMatch(file.Name, @"^paired-\d{17}-[0-9a-f-]{36}\.jsonl$") ||
                     (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                 if (!files.TryGetValue(file.Name, out var cursor))
@@ -122,7 +123,8 @@ internal sealed class TimingReader(string directory, DateTimeOffset from)
                 "user_stop" => "user stop",
                 _ => "other"
             };
-            Stops.TryAdd(c.Number, (time, reason));
+            // A pause also requests a stop. Keep the final reason after a resume.
+            Stops[c.Number] = (time, reason);
             return;
         }
         if (kind == "check" && time >= from && Number(row, "check") is int check)

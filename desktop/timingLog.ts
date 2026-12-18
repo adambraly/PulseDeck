@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { PairedNetwork } from './networkCheck.ts'
 import { join } from 'node:path'
 import { mkdir, open, readdir, lstat, unlink, type FileHandle } from 'node:fs/promises'
 import type { Model } from '../src/engine.ts'
@@ -58,12 +59,15 @@ export class PairLogs {
   enabled = false
   failed = false
   reportFailure?: () => void
-  constructor(profile: string, version: string) {
+  readonly network?: PairedNetwork
+  constructor(profile: string, version: string, network?: PairedNetwork) {
+    this.network = network
     this.folder = join(profile, 'Timing')
     this.marker = join(profile, 'paired-timing.enabled')
     this.version = version
   }
   async load() {
+    await this.network?.load()
     try {
       this.enabled = (await lstat(this.marker)).isFile()
     } catch (e) {
@@ -79,6 +83,7 @@ export class PairLogs {
   }
   async configure(enabled: boolean) {
     if (enabled) await this.directory()
+    else await this.network?.configure(false)
     if (enabled !== this.enabled) {
       if (enabled) await (await open(this.marker, 'wx', 0o600)).close()
       else await unlink(this.marker)
@@ -97,6 +102,7 @@ export class PairLogs {
     const file = 'paired-' + stamp.replace(/\D/g, '') + '-' + randomUUID() + '.jsonl'
     let handle: FileHandle | undefined
     let broken = false
+    let endCheck: (() => void) | undefined
     const enqueue = (work: () => Promise<void>) => {
       this.tail = this.tail.then(work).catch(() => {
         broken = true
@@ -107,6 +113,7 @@ export class PairLogs {
     enqueue(async () => {
       const dir = await this.directory()
       handle = await open(join(dir, file), 'wx', 0o600)
+      endCheck = this.network?.start(file)
       const older = (await readdir(dir, { withFileTypes: true }))
         .filter((e) => e.isFile() && e.name !== file && filename.test(e.name))
         .map((e) => e.name)
@@ -116,6 +123,7 @@ export class PairLogs {
       for (const name of older) {
         try {
           await unlink(join(dir, name))
+          void this.network?.rotate(name).catch(() => {})
         } catch {
           this.failed = true
           this.reportFailure?.()
@@ -125,7 +133,12 @@ export class PairLogs {
     const session = new TimingSession((line) => {
       if (line === null)
         enqueue(async () => {
-          await handle?.close()
+          // The helper reads the final stop/reply rows only after the writer has flushed.
+          try {
+            await handle?.close()
+          } finally {
+            endCheck?.()
+          }
         })
       else if (!broken)
         enqueue(async () => {

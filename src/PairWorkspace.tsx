@@ -26,6 +26,7 @@ import {
   maxClockDifferenceMs,
   maxClockReplyMs,
   type PairReading,
+  networkLabel,
   type PairState,
 } from './paired.ts'
 import { pulseTiming, strokeName, ruleLabel, type Stroke } from './glide.ts'
@@ -821,7 +822,15 @@ function Transfer({ d }: Props) {
     </>
   )
 }
-function TimingCheck({ state, openLogs }: { state: PairState; openLogs: () => void }) {
+function TimingCheck({
+  state,
+  openLogs,
+  openReports,
+}: {
+  state: PairState
+  openLogs: () => void
+  openReports: () => void
+}) {
   const { idleReplies, readings, lastCounts } = state
   const last = readings.at(-1)
   const time = (n?: number) => (n === undefined ? '—' : n + ' ms')
@@ -864,6 +873,14 @@ function TimingCheck({ state, openLogs }: { state: PairState; openLogs: () => vo
             Open timing folder <FolderOpen size={14} />
           </button>
         </div>
+        {state.networkCheck !== 'off' && (
+          <div className="apart wrap">
+            <small role="status">{networkLabel(state.networkCheck)}</small>
+            <button type="button" className="textbtn" onClick={openReports}>
+              Open network reports <FolderOpen size={14} />
+            </button>
+          </div>
+        )}
         <small>
           Idle round trips · Last five replies, oldest first. Updated automatically about every 3.5
           seconds while idle. No motion required.
@@ -1119,7 +1136,13 @@ export function PairStudio({ d }: Props) {
             </div>
           </div>
         )}
-        {d.pair.state && <TimingCheck state={d.pair.state} openLogs={d.pair.openLogs} />}
+        {d.pair.state && (
+          <TimingCheck
+            state={d.pair.state}
+            openLogs={d.pair.openLogs}
+            openReports={d.pair.openReports}
+          />
+        )}
         {!d.pair.studioBusy && (
           <div className="row wrap">
             <button

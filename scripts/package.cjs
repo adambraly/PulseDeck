@@ -1,7 +1,13 @@
 const fs = require('node:fs'),
   path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const directory = 'release/PulseDeck'
 fs.mkdirSync(directory, { recursive: true })
+// Build the companion separately so a missing runtime can never block playback.
+execFileSync('dotnet', ['publish', 'tools/NetworkCheck', '-c', 'Release', '-o', directory], {
+  stdio: 'inherit',
+  windowsHide: true,
+})
 const src = path.dirname(require('electron'))
 fs.cpSync(src, directory, { recursive: true, force: true })
 fs.renameSync(directory + '/electron.exe', directory + '/PulseDeck.exe')

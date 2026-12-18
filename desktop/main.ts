@@ -9,7 +9,7 @@ import {
   session,
   shell,
 } from 'electron'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { readdir, readFile, lstat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { companion } from './companions.ts'
@@ -21,6 +21,7 @@ import { Controller } from './controller.ts'
 import { compilePair, type PairProject } from '../src/pairProject.ts'
 import { PairController } from './pair.ts'
 import { PairLogs } from './timingLog.ts'
+import { PairedNetwork } from './networkCheck.ts'
 import {
   offline,
   pairCommands,
@@ -150,7 +151,15 @@ async function shutdown() {
 }
 async function init() {
   app.setAppUserModelId('PulseDeck.Desktop')
-  timing = new PairLogs(app.getPath('userData'), app.getVersion())
+  const helperDir = app.isPackaged
+    ? dirname(app.getPath('exe'))
+    : join(app.getAppPath(), 'release', 'PulseDeck')
+  const network = new PairedNetwork(
+    app.getPath('userData'),
+    join(helperDir, 'PulseDeck Network Check.exe'),
+  )
+  network.notify = () => pair?.diagnosticsChanged()
+  timing = new PairLogs(app.getPath('userData'), app.getVersion(), network)
   await timing.load()
   timing.reportFailure = () => pair?.changed()
   db = new DatabaseSync(join(app.getPath('userData'), 'pulse.sqlite'))
@@ -302,6 +311,30 @@ async function init() {
       return timing.enabled
     } catch {
       throw Error('Unable to change paired timing logs. Check folder permissions.')
+    }
+  })
+  handle('pair-network-setting', async (enabled?: boolean) => {
+    if (enabled === undefined) return timing.enabled && network.enabled
+    check(
+      typeof enabled === 'boolean' && !linking && !closing && !confirming && (!pair || pair.idle),
+      'Finish the paired run before changing network checks.',
+    )
+    check(!enabled || timing.enabled, 'Turn on paired timing logs first.')
+    try {
+      await network.configure(enabled)
+      pair?.diagnosticsChanged()
+      return network.enabled
+    } catch {
+      throw Error(
+        'Unable to change network checks. Check the Network Check installation and folder permissions.',
+      )
+    }
+  })
+  handle('pair-network-open', async () => {
+    try {
+      if (await shell.openPath(await network.directory())) throw Error()
+    } catch {
+      throw Error('Could not open the local network reports folder.')
     }
   })
   handle('pair-log-open', async () => {

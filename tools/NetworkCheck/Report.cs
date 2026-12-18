@@ -18,10 +18,10 @@ internal record Stats(string Label, int[] Values, int Missing, bool Stale = fals
 }
 internal sealed record View(Stats[] Stats, string Summary, string Source, int Samples, int Retries, int Stops, int Delays);
 
-internal sealed class Report(DateTimeOffset from, string timingDirectory)
+internal sealed class Report(DateTimeOffset from, string timingDirectory, string? onlyFile = null)
 {
     internal readonly List<Sample> Samples = [];
-    internal readonly TimingReader Reader = new(timingDirectory, from);
+    internal readonly TimingReader Reader = new(timingDirectory, from, onlyFile);
 
     internal Sample? Nearest(DeviceReply r)
     {
@@ -101,8 +101,9 @@ internal sealed class Report(DateTimeOffset from, string timingDirectory)
         result.WriteLine("Target                 OK   Median      P95     Peak    Missing");
         foreach (var row in stats.Stats) result.WriteLine(row);
         result.WriteLine();
+        if (Samples.Count == 0) result.WriteLine("Run ended before a network sample completed.");
         result.WriteLine(stats.Summary);
-        result.WriteLine($"{stats.Delays} slow or timed out device status requests · {stats.Retries} recovered checks · {stats.Stops} failed checks");
+        result.WriteLine($"Slow or timed out status requests · {stats.Delays}     Recovered checks · {stats.Retries}     Failed checks · {stats.Stops}");
         if (rows.Length == 0) result.WriteLine("No paired requests matched this window. The network measurements are still available.");
         foreach (var group in rows.GroupBy(r => (r.Run, r.Mode)))
         {
@@ -113,6 +114,21 @@ internal sealed class Report(DateTimeOffset from, string timingDirectory)
         result.WriteLine();
         foreach (var (run, stop) in Reader.Stops)
             result.WriteLine($"Run {run} · PulseDeck requested a stop at {stop.Time:HH:mm:ss.fff} UTC · {stop.Reason}.");
+        if (stats.Stops > 0)
+        {
+            result.WriteLine();
+            result.WriteLine("Failed Studio clock checks (UTC). A pending request shows time waited, not a response time.");
+            result.WriteLine("Time          Attempt  Device    Outcome         ms     Router    Internet  Autoblow");
+            foreach (var r in rows)
+            {
+                if (r.Check is not int id || !Reader.Checks.TryGetValue((r.Run, id), out var check)
+                    || check.Result is "ok" or "recovered") continue;
+                var p = Nearest(r);
+                string outcome = r.Outcome == "outstanding" ? "pending" : r.Outcome;
+                result.WriteLine($"{r.Start:HH:mm:ss.fff}  {r.Attempt,-9}{r.Model,-10}{outcome,-16}{Stats.Show(r.Duration),-7}{Stats.Show(p?.Router.Ms),-10}{Stats.Show(p?.Internet.Ms),-10}{Stats.Show(p?.Service.Ms)}");
+            }
+            result.WriteLine();
+        }
         if (stats.Delays > 0)
         {
             result.WriteLine("Slow status checks (UTC). Peer shows a successful status reply for the other device when requests began within 20 ms.");

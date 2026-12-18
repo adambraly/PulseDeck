@@ -5,6 +5,7 @@ test-output/
 *.log
 paired-*.jsonl
 paired-timing.enabled
+paired-network.enabled
 NetworkChecks/
 tools/NetworkCheck/bin/
 tools/NetworkCheck/obj/

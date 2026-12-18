@@ -18,6 +18,7 @@ import { pairFrame } from './pairProject.ts'
 import { clock, models } from './engine.ts'
 import {
   matchPair,
+  networkLabel,
   savedRating,
   type PairSettings,
   type ManualHolds,
@@ -794,6 +795,14 @@ export function PairedMode({ d }: Props) {
           <small role="status">
             Timing log may be incomplete. Check the timing folder in Settings.
           </small>
+        )}
+        {p.state && p.state.networkCheck !== 'off' && (
+          <div className="apart wrap">
+            <small role="status">{networkLabel(p.state.networkCheck)}</small>
+            <button className="textbtn" onClick={p.openReports}>
+              Open network reports <ArrowRight size={14} />
+            </button>
+          </div>
         )}
         {!p.fault && (p.editing || p.message) && (
           <small role="status">{p.editing ? 'Updating controls…' : p.message}</small>

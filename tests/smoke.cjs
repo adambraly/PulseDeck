@@ -1002,10 +1002,21 @@ async function pairChecks() {
   await menu.click()
   await tap('Manage connections')
   await win.locator('.connection-panel').waitFor()
+  const network = process.argv.includes('--network')
+  const auto = win.getByRole('switch', { name: 'Automatic Network Check' })
+  assert.ok(await auto.isDisabled())
   const logsSwitch = win.getByRole('switch', { name: 'Paired timing logs' })
   assert.equal(await logsSwitch.getAttribute('aria-checked'), 'false')
   await logsSwitch.click()
   await win.locator('[aria-label="Paired timing logs"][aria-checked="true"]').waitFor()
+  await win.locator('[aria-label="Automatic Network Check"]:enabled').waitFor()
+  assert.equal(await auto.getAttribute('aria-checked'), 'false')
+  if (network) {
+    await auto.click()
+    await win.locator('[aria-label="Automatic Network Check"][aria-checked="true"]').waitFor()
+    await auto.scrollIntoViewIfNeeded()
+    await snap('network-preferences')
+  }
   await win.locator('.connection-panel').scrollIntoViewIfNeeded()
   assert.equal(await win.locator('aside').getByText('Paired Mode', { exact: true }).count(), 0)
   await snap('pair-choice')
@@ -1014,6 +1025,7 @@ async function pairChecks() {
   assert.equal(await win.locator('.pair-entry input').count(), 2)
   await tap('Try in simulation')
   await win.locator('.paired-mode').waitFor()
+  if (network) assert.deepEqual(fs.readdirSync(path.join(user, 'NetworkChecks', 'Paired')), [])
   assert.equal(await win.locator('h1').innerText(), 'Manual Drive')
   await snap('pair-start')
   assert.equal(await win.getByText('Timing preview', { exact: true }).count(), 0)
@@ -1265,6 +1277,7 @@ async function pairChecks() {
   const trace = await app.evaluate(() => globalThis.dualTest.writes)
   assert.ok(trace.includes('oscillate/stop') && trace.includes('target-speed/stop'))
   assert.equal(trace.filter((x) => x === 'valve/stroke-minus').length, 2)
+  if (network) await win.getByText('Network report saved', { exact: true }).waitFor()
   const writesBeforeRating = trace.length
   await tap('Rate this pairing')
   await win
@@ -1364,12 +1377,33 @@ async function pairChecks() {
   assert.equal(await win.locator('.pp-slow td').last().innerText(), 'Unavailable')
   await win.locator('.pp-readings').scrollIntoViewIfNeeded()
   await snap('timing-stop')
+  if (network) await win.getByText('Network report saved', { exact: true }).first().waitFor()
   const timingFolder = path.join(user, 'Timing')
   const logs = fs
     .readdirSync(timingFolder)
     .filter((f) => f.endsWith('.jsonl'))
     .sort()
   assert.ok(logs.length > 0 && logs.length <= 5)
+  if (network) {
+    const reports = path.join(user, 'NetworkChecks', 'Paired')
+    assert.deepEqual(
+      fs.readdirSync(reports).sort(),
+      logs.map((name) => name.slice(0, -6)),
+    )
+    const lastReport = path.join(reports, logs.at(-1).slice(0, -6))
+    const summary = fs.readFileSync(path.join(lastReport, 'summary.txt'), 'utf8')
+    assert.match(summary, /clock check deadline missed/)
+    assert.match(summary, /Recovered checks · 1/)
+    assert.match(summary, /Failed Studio clock checks/)
+    assert.match(summary, /retry\s+glide\s+(pending|cancelled|timeout)/)
+    assert.ok(
+      fs.readFileSync(path.join(lastReport, 'network.csv'), 'utf8').trim().split('\n').length >= 2,
+    )
+    assert.match(fs.readFileSync(path.join(lastReport, 'device-requests.csv'), 'utf8'), /,retry,/)
+    console.log(
+      'PASS: network helper launch, paired report rotation, final clock recovery and deadline captured',
+    )
+  }
   const rawTiming = fs.readFileSync(path.join(timingFolder, logs.at(-1)), 'utf8')
   assert.doesNotMatch(
     rawTiming,

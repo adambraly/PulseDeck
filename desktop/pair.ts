@@ -481,6 +481,7 @@ export class PairController {
   snapshot(): PairState {
     return {
       phase: this.phase,
+      networkCheck: this.logs?.enabled ? (this.logs.network?.state ?? 'off') : 'off',
       timingLog: this.logs?.failed
         ? 'error'
         : this.log
@@ -515,6 +516,9 @@ export class PairController {
       ++this.version
       this.notify(this.snapshot())
     }
+  }
+  diagnosticsChanged() {
+    this.send()
   }
   changed() {
     if (this.closed) return

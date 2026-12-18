@@ -15,6 +15,8 @@ import {
 export type PairApi = {
   pairLogSetting: (enabled?: boolean) => Promise<boolean>
   openTimingFolder: () => Promise<void>
+  pairNetworkSetting: (enabled?: boolean) => Promise<boolean>
+  openNetworkFolder: () => Promise<void>
   pairLink: (tokens: PairTokens, remember: boolean) => Promise<PairState>
   pairStudio: (project: PairProject, at: number, resume: boolean) => Promise<PairState>
   pairPause: () => Promise<PairState>
@@ -44,20 +46,34 @@ export function usePair(
   const [editing, setEditing] = useState(false)
   const [held, setHeld] = useState<Stroke | null>(null)
   const [logEnabled, setLogEnabled] = useState<boolean>()
+  const [networkEnabled, setNetworkEnabled] = useState<boolean>()
   const [changingLog, setChangingLog] = useState(false)
   useEffect(() => {
     void api.pairLogSetting().then(setLogEnabled).catch(fail)
+    void api.pairNetworkSetting().then(setNetworkEnabled).catch(fail)
   }, [])
   async function setLogging(value: boolean) {
     setChangingLog(true)
     try {
       setLogEnabled(await api.pairLogSetting(value))
+      setNetworkEnabled(await api.pairNetworkSetting())
     } catch (error) {
       fail(error)
     } finally {
       setChangingLog(false)
     }
   }
+  async function setNetwork(value: boolean) {
+    setChangingLog(true)
+    try {
+      setNetworkEnabled(await api.pairNetworkSetting(value))
+    } catch (error) {
+      fail(error)
+    } finally {
+      setChangingLog(false)
+    }
+  }
+  const openReports = () => void api.openNetworkFolder().catch(fail)
   const openLogs = () => void api.openTimingFolder().catch(fail)
   const latest = useRef(-1)
   const receiving = useRef(false)
@@ -299,6 +315,9 @@ export function usePair(
     setLogging,
     changingLog,
     openLogs,
+    openReports,
+    networkEnabled,
+    setNetwork,
     studio,
     studioBusy,
     requesting,

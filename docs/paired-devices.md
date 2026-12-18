@@ -75,6 +75,10 @@ Choose **Settings → Playback & privacy → Paired timing logs** while idle. Th
 
 Each confirmed live paired start begins one local JSON Lines file, including attempts that fail during setup. Manual Drive and Session Studio share the five-file limit. A pause, seek and resume stay in the same file. Simulation and single-device playback do not create logs. Turning logging off leaves existing files in place. Starting a sixth run removes the oldest PulseDeck timing file.
 
+**Automatic Network Check** is an additional opt-in switch under **Playback & privacy**. With both switches on, the helper starts when a live timing log opens and finishes after the last stop and reply rows are saved. A paused Studio session keeps the same check. Automatic checks use the router and two public TCP connections every two seconds, with no additional device requests. The helper runs in a separate process. A missing runtime, blocked probe or failed report never changes playback timing or stop limits.
+
+Choose **Open network reports** in Settings, paired Manual Drive or Studio’s expanded timing check. The matching folder under `%APPDATA%\PulseDeck\NetworkChecks\Paired` has the timing log’s name without `.jsonl`. It rotates with that log. The [report guide](../tools/NetworkCheck/README.md) explains the comparison and its limits. Disabling timing logs turns off automatic checks. Existing files remain.
+
 Open the newest `paired-*.jsonl` file during playback or after a stop. Each complete line is a JSON object. The filename contains the UTC start time. The `tMs` field counts milliseconds from the start of logging, including pauses. The `atMs` field, where available, gives the estimated position in the script. Use `tMs` to compare valve traffic with clock delays across seeks.
 
 | Event | What to look for |

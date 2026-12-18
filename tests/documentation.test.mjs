@@ -4,16 +4,13 @@ import { readFileSync, existsSync } from 'node:fs'
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 
-test('README, manifest and lockfile describe the same build', () => {
+test('README leads with the app name and the manifest and lockfile agree', () => {
   const { version } = JSON.parse(read('package.json'))
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.version, version)
   assert.equal(lock.packages[''].version, version)
   const readme = read('README.md')
-  assert.deepEqual(
-    [...readme.matchAll(/PulseDeck (\d+\.\d+\.\d+)/g)].map((match) => match[1]),
-    [version],
-  )
+  assert.match(readme, /^# PulseDeck\r?\n\r?\n\*\*PulseDeck\*\* is /)
   const sections = new Set(
     [...readme.matchAll(/^#+ (.*)$/gm)].map((match) =>
       match[1]

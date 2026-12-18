@@ -12,6 +12,12 @@ internal static class Program
 #if DIAGNOSTIC_TESTS
         if(args is ["--self-test"])return SelfTest.Run();
 #endif
+        // An open standalone dashboard must not prevent a run-scoped capture.
+        if (args is ["--paired", var file])
+        {
+            try { return PairedCapture.Run(file).GetAwaiter().GetResult(); }
+            catch (Exception) { return 1; }
+        }
         using var mutex = new Mutex(true, @"Local\PulseDeck-NetworkCheck-v1", out bool own);
         if (!own) return 6;
         try

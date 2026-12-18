@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck 1.16.5** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
+**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for live Manual Drive and synchronized Session Studio projects. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -96,7 +96,11 @@ Expand **Timing check** in paired Session Studio for idle response times and the
 
 To keep a [full timing log](docs/paired-devices.md#full-session-timing-logs), turn on **Settings → Playback & privacy → Paired timing logs**. Use **Open timing folder** in Settings or the expanded Timing check to inspect the last five live paired runs.
 
-The optional [Network Check utility](tools/NetworkCheck/README.md) compares those replies with the router, a public internet connection and Autoblow’s public endpoint. Run it alongside PulseDeck for 5, 10 or 15 minutes. It works during paired Manual Drive even if you leave the settings alone. It sends no device commands. Its reports stay in a separate local folder until you delete them.
+### Automatic Network Check
+
+To investigate delayed replies, turn on **Paired timing logs** and **Automatic Network Check** under **Settings → Playback & privacy**. Each live paired run in Manual Drive or Session Studio starts a background check. It follows pauses and resumes and saves a report after the run ends. Use **Open network reports** in Settings, Manual Drive or Studio’s **Timing check**. Open the newest folder and read `summary.txt`.
+
+The [Network Check utility](tools/NetworkCheck/README.md) measures the router, Cloudflare and Autoblow’s public endpoint every two seconds. It uses the status replies PulseDeck already receives. Simulation, idle connections and single-device playback do not start it. Check results never change playback or stop limits. See [issue #1](https://github.com/adambraly/PulseDeck/issues/1) for the investigation into intermittent AI Ultra delays.
 
 **Hardware timing is unverified.** The clock difference shown in Studio compares the two reported script times. Physical position and pressure are unavailable. Network delays can cause missed cues or prevent a software stop. Test without body contact and keep both physical controls within reach. See [paired playback and timing limits](docs/paired-devices.md#live-session-studio) for details.
 
@@ -287,6 +291,7 @@ To update an older speed-only phase session, select VacuGlide 2, open the sessio
 - **On your PC** — PulseDeck keeps settings, sessions and optional history in `pulse.sqlite` under the Windows application data folder. The app does not upload local videos or run analytics.
 - **Private mode** — Clears and disables local playback history. Video sessions and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
 - **Device tokens** — Choose **Remember token** to keep an encrypted copy for the next connection. PulseDeck uses Electron’s `safeStorage` with Windows user encryption. **Forget token** removes the local copy. It does not revoke the token at Autoblow. Keep tokens out of prompts, project files, issues and screenshots.
+- **Automatic Network Check** — Off by default. When enabled, the helper makes public TCP connections during live paired sessions. Its reports rotate with the last five timing logs, including in private mode. Disabling timing logs also disables automatic checks. Separately launched 5, 10 or 15 minute checks remain until you remove them.
 - **Paired timing logs** — Off by default. When enabled, these local files include the time of each live paired run, response times, valve activity, and stop reasons. They are separate from playback history, including in private mode. Turn logging off to stop creating files. Delete existing logs from the timing folder.
 - **At Autoblow** — The service can log commands. Autoblow documents [nine-day script storage](https://developers.autoblow.com/guides/mcp/) and a [nine-day lifetime for VacuPump script tokens](https://developers.autoblow.com/reference/http-api-v1-vacupump/). See the [manufacturer’s privacy policy](https://autoblow.com/privacy/).
 
@@ -311,15 +316,17 @@ npm start
 
 If Electron needs its runtime downloaded, run `node node_modules/electron/install.js` once.
 
+Use the .NET 10 SDK to package the Windows app with Network Check. The helper requires the x64 .NET 10 Desktop Runtime on the target PC. PulseDeck continues to work if the helper is unavailable. For development, run `dotnet publish tools/NetworkCheck -c Release -o release/PulseDeck` once before using Network Check with `npm start`.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run typecheck` | Check the desktop and renderer code. |
 | `npm test` | Run the timing, device simulation and planner tests. |
 | `npm run smoke` | Exercise the desktop interface with a temporary profile and simulated hardware. |
-| `npm run package` | Typecheck, test and assemble the portable app in `release/PulseDeck`. |
+| `npm run package` | Typecheck, test and assemble the app and Network Check in `release/PulseDeck`. |
 | `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
 
-Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
+Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
 
 To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
 

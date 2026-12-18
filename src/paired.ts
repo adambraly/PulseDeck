@@ -81,8 +81,20 @@ export type PairReading = {
   difference?: number
   problem?: string
 }
+export function networkLabel(state: PairState['networkCheck']) {
+  return {
+    off: '',
+    ready: 'Network Check starts with the next paired run',
+    starting: 'Starting Network Check…',
+    recording: 'Network Check running',
+    saving: 'Saving network report…',
+    saved: 'Network report saved',
+    error: 'Network Check unavailable · Check the helper and .NET 10 Desktop Runtime',
+  }[state]
+}
 export type PairState = {
   timingLog: 'off' | 'ready' | 'recording' | 'error'
+  networkCheck: 'off' | 'ready' | 'starting' | 'recording' | 'saving' | 'saved' | 'error'
   idleReplies: Record<PairModel, number[]>
   lastManual?: PairSettings
   holds: ManualHolds

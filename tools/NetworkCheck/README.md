@@ -6,7 +6,18 @@ This optional Windows utility compares network response times with the device re
 
 *Example with simulated data. Each chart uses its own vertical scale. Compare the numbers across rows.*
 
-## Run a check
+## Automatic checks in PulseDeck
+
+[![PulseDeck settings with paired logs and automatic checks enabled in a test profile](../../docs/screenshots/network-preferences.png)](../../docs/screenshots/network-preferences.png)
+
+Under **Settings → Playback & privacy**, enable **Paired timing logs** and **Automatic Network Check** while idle. The second switch defaults to off and requires the first. Turning off timing logs disables both. Existing reports remain available.
+
+- A live paired start launches a hidden helper. Both Manual Drive and Session Studio work, including a run with no manual changes. Idle, simulation and single-device sessions do not start it.
+- Pausing, seeking and resuming keep the same check. When the run ends, PulseDeck finishes writing the timing log and closes the helper’s input pipe. The helper reads only the matching timing file, then writes its report and exits. A short run can end before the first network measurement finishes.
+- **Open network reports** in Settings, Manual Drive or Studio’s **Timing check** opens `%APPDATA%\PulseDeck\NetworkChecks\Paired`. The folder name matches the log without its `.jsonl` suffix. Newest names sort last. Reports rotate with the last five live paired runs. No device tokens or session contents are sent to the helper.
+- Diagnostics are independent of the clock checks used for live playback. A helper failure leaves playback and both stop controls unchanged. See [issue #1](https://github.com/adambraly/PulseDeck/issues/1) for the latency investigation.
+
+## Run a standalone check
 
 1. Open **PulseDeck Network Check.exe**. PulseDeck can stay open. For a network-only check, PulseDeck can also be closed.
 2. Select **5 min**, **10 min** or **15 min**, then **Start check**. You can minimize the window. **End check** saves a shorter report.
@@ -34,17 +45,17 @@ The public checks only open and close TCP connections. They skip TLS, HTTP and a
 
 ## Local reports
 
-Each check creates a timestamped directory under `%APPDATA%\PulseDeck\NetworkChecks\`. It contains three files.
+Each standalone check creates a timestamped directory under `%APPDATA%\PulseDeck\NetworkChecks\`. It contains three files.
 
-- `summary.txt` shows timing statistics, slow requests, overlapping valve activity and available stop categories.
+- `summary.txt` shows timing statistics, slow requests, overlapping valve activity and available stop categories. For a failed Studio clock check, it also lists the first and retry requests next to nearby network readings. Pending requests show elapsed waiting time.
 - `network.csv` records the network measurements and their UTC timestamps.
 - `device-requests.csv` matches logged requests to network readings. It includes operation categories, response times, retry and clock information when available. The offset is the network sample time minus the request midpoint, in milliseconds. Blank fields indicate missing information.
 
-The utility reads supported timing files under `%APPDATA%\PulseDeck\Timing\` without changing them. It includes replies logged during the check, even if the run began earlier. It never reads device tokens. Reports contain private activity times and stay on this PC until you remove them. PulseDeck’s five-run limit applies only to the original timing logs. The public network endpoints receive connections from your network. No report data is uploaded.
+The utility reads supported timing files under `%APPDATA%\PulseDeck\Timing\` without changing them. It includes replies logged during the check, even if the run began earlier. It never reads device tokens. Reports contain private activity times. Standalone reports stay on this PC until you remove them. Automatic reports rotate with their timing logs. The public network endpoints receive connections from your network. No report data is uploaded.
 
 ## Build on Windows
 
-The utility builds separately from the Electron app. It requires the .NET 10 SDK to build and the x64 .NET 10 Desktop Runtime to run. From the repository root, run
+The Windows packaging script builds the utility automatically. You can also build the utility on its own. It requires the .NET 10 SDK to build and the x64 .NET 10 Desktop Runtime to run. From the repository root, run
 
 ```powershell
 dotnet publish tools/NetworkCheck -c Release -o release/PulseDeck

@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('pulse', {
   save: call('save'),
   pairLogSetting: call('pair-log-setting'),
   openTimingFolder: call('pair-log-open'),
+  pairNetworkSetting: call('pair-network-setting'),
+  openNetworkFolder: call('pair-network-open'),
   pairLink: call('pair-link'),
   pairUnlink: call('pair-unlink'),
   pairStudio: call('pair-studio'),
