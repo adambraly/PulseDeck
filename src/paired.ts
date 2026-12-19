@@ -12,6 +12,7 @@ export const pairModels = ['ultra', 'glide'] as const
 export type PairLimits = Record<PairModel, Limits>
 export type PairTokens = Record<PairModel, string>
 export type PairValues = {
+  pilot?: import('./strokeBalance.ts').ValveProgram
   ultra: number
   glide: number
   low: number
@@ -134,11 +135,26 @@ export function initialPair(l: PairLimits): PairValues {
 }
 export function pairCommands(v: PairValues, l: PairLimits): Record<PairModel, MotorDrive> {
   check(
-    !!v && Object.keys(v).every((k) => ['ultra', 'glide', 'low', 'high', 'seconds'].includes(k)),
+    !!v &&
+      Object.keys(v).every((k) =>
+        ['ultra', 'glide', 'low', 'high', 'seconds', 'pilot'].includes(k),
+      ),
     'Invalid paired controls.',
   )
-  const ultra = { speed: v.ultra, low: v.low, high: v.high, seconds: v.seconds }
-  const glide = { speed: v.glide, low: 0, high: 100, seconds: v.seconds }
+  const ultra: MotorDrive = {
+    ...(v.pilot ? { autopilot: true } : {}),
+    speed: v.ultra,
+    low: v.low,
+    high: v.high,
+    seconds: v.seconds,
+  }
+  const glide: MotorDrive = {
+    ...(v.pilot ? { glidePilot: v.pilot } : {}),
+    speed: v.glide,
+    low: 0,
+    high: 100,
+    seconds: v.seconds,
+  }
   validateDrive(ultra, l.ultra, 'ultra')
   validateDrive(glide, l.glide, 'glide')
   return { ultra, glide }

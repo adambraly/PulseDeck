@@ -59,7 +59,7 @@ export function DeviceMenu({ d }: { d: Deck }) {
     !!(p.state && (offline(p.state.ultra) || offline(p.state.glide)))
   const state = alert
     ? 'Check device'
-    : p.sim || (p.trial && (d.pairedProject.playing || p.mediaActive))
+    : p.sim || (p.trial && (d.pairedProject.playing || p.mediaActive || d.pilot.running))
       ? 'Simulating'
       : p.state
         ? p.state.phase

@@ -95,7 +95,11 @@ export class PairLogs {
   flush() {
     return this.tail
   }
-  start(mode: 'studio' | 'manual' | 'media', at: number, baseline: Record<PairModel, number[]>) {
+  start(
+    mode: 'studio' | 'manual' | 'media' | 'autopilot',
+    at: number,
+    baseline: Record<PairModel, number[]>,
+  ) {
     if (!this.enabled) return
     this.failed = false
     const stamp = new Date().toISOString()
@@ -168,7 +172,7 @@ export class TimingSession {
     )
   }
   begin(
-    mode: 'studio' | 'manual' | 'media',
+    mode: 'studio' | 'manual' | 'media' | 'autopilot',
     version: string,
     startedUtc: string,
     at: number,

@@ -10,6 +10,7 @@ import './mediaGlide.css'
 
 type Point = { x: number; y: number }
 
+import { BalanceStrip } from './ValveBalance.tsx'
 // Keep the header in the same place while the controls expand. Reserve space
 // for Stop both above the panel and the video transport below it.
 export function MediaGlide({ d, full }: { d: Deck; full: boolean }) {
@@ -202,6 +203,7 @@ export function MediaGlide({ d, full }: { d: Deck; full: boolean }) {
               <Hold d={d} side="plus" disabled={!active || !on} />
             </div>
           </div>
+          <BalanceStrip d={d} compact />
           <small className="gm-help">
             {p.fault
               ? 'Check both physical controls.'

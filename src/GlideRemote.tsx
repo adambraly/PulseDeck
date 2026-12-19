@@ -87,7 +87,10 @@ export function GlideRemote({
         ended = true
         clearInterval(timer)
         if (live) void window.pulse.stroke(null).catch(d.fail)
-        else complete()
+        else {
+          d.balance.cancel()
+          complete()
+        }
       },
     }
     current.current = press
@@ -103,7 +106,15 @@ export function GlideRemote({
           d.fail(error)
         })
         .finally(complete)
-    } else if (program !== 'off') timer = window.setTimeout(complete, pulses[program].width)
+    } else if (
+      !d.balance.simulate(
+        side,
+        program === 'off' ? 0 : pulses[program].width,
+        program === 'off',
+        complete,
+      )
+    )
+      complete()
   }
 
   trigger.current = () => {

@@ -43,6 +43,7 @@ export function usePair(
   note: (m: string) => void,
   fail: (e: unknown) => void,
   videoPlaying: boolean,
+  sandbox: ReturnType<typeof import('./useBalance.ts').useBalance>,
 ) {
   const api = window.pulse
   const limits = useMemo(() => pairLimits(data), [data.limits, data.glideLimits])
@@ -106,7 +107,8 @@ export function usePair(
   const studioBusy = requesting || !!studio
   const paused = !!studio && state?.phase === 'paused'
   const running = !!studio && state?.phase === 'running'
-  const playing = !!sim || (!studio && !state?.media && state?.phase === 'running')
+  const playing =
+    !!sim || (!studio && !state?.media && !state?.values?.pilot && state?.phase === 'running')
   const fault = state?.phase === 'fault'
   const stopping = state?.phase === 'stopping'
   const engaged = live || trial || pending
@@ -117,6 +119,7 @@ export function usePair(
     stopping ||
     state?.phase === 'starting' ||
     !!state?.media ||
+    !!state?.values?.pilot ||
     (engaged && occupied)
   function simulate() {
     if (single || occupied || engaged) return false
@@ -210,12 +213,22 @@ export function usePair(
     holding.current = null
     clearInterval(renewal.current)
     if (live) void api.pairStroke(null).catch(fail)
-    else setHeld(null)
+    else {
+      sandbox.cancel()
+      setHeld(null)
+    }
   }
   function hold(side: Stroke) {
     if (!arm || holding.current) return
     holding.current = side
     setHeld(side)
+    if (!live) {
+      const finish = () => {
+        holding.current = null
+        setHeld(null)
+      }
+      if (!sandbox.simulate(side, 0, true, finish)) finish()
+    }
     if (live) {
       renewal.current = window.setInterval(() => api.strokeHeld(), 300)
       void api
@@ -389,6 +402,17 @@ export function usePair(
       setPending(false)
     }
   }
+  async function pilotDrive(values: PairValues, start: boolean) {
+    if (!values.pilot || !engaged || fault) throw Error('Autopilot unavailable.')
+    pairCommands(values, limits)
+    if (trial) return
+    if (!live || !enabled) throw Error('Check both device connections.')
+    if (start) {
+      accept(await api.pairStart(values))
+      if (!lastPair.current?.values?.pilot || lastPair.current.phase !== 'running')
+        throw Error('Paired start interrupted.')
+    } else await api.pairEdit(values)
+  }
   function change(patch: Partial<PairValues>) {
     if (busy || held || fault) return
     setValues((old) => ({ ...old, ...patch }))
@@ -397,6 +421,7 @@ export function usePair(
     state,
     remote,
     playMedia,
+    pilotDrive,
     mediaActive,
     logEnabled,
     setLogging,

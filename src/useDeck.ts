@@ -1,3 +1,7 @@
+import { useBalance, useSimulatedWindows, type BalanceApi } from './useBalance.ts'
+import { pilotProgram } from './autopilot.ts'
+import { cadenceMs, pulseSide } from './strokeBalance.ts'
+import { valveWindows } from './glide.ts'
 import { usePilot } from './usePilot.ts'
 import { usePairProject } from './usePairProject.ts'
 import type { Stroke, Automation, PulseSetting } from './glide.ts'
@@ -28,35 +32,36 @@ import {
 } from './engine.ts'
 declare global {
   interface Window {
-    pulse: PairApi & {
-      drafts: () => Promise<{ plans: Plan[]; config: string }>
-      load: () => Promise<{ data: Saved | null; remembered: string[] }>
-      save: (s: Saved) => Promise<void>
-      link: (model: Model, token: string, remember: boolean) => Promise<Device>
-      unlink: () => Promise<void>
-      forget: (m: Model) => Promise<void>
-      start: (
-        p: Plan,
-        l: Limits,
-        at: number,
-        videoMs?: number,
-        original?: boolean,
-        buttonResume?: boolean,
-      ) => Promise<Device>
-      drive: (settings: Drive, limits?: Limits, buttonResume?: boolean) => Promise<Device>
-      automation: (setting: PulseSetting) => Promise<boolean>
-      stroke: (side: Stroke | null, pulse?: Automation) => Promise<void>
-      strokeHeld: () => void
-      seek: (at: number) => Promise<Device>
-      companion: (
-        file: File,
-      ) => Promise<{ name: string; text: string } | { problem: string } | null>
-      stop: (pause?: boolean) => Promise<Device | undefined>
-      fullscreen: (enabled: boolean) => Promise<boolean>
-      mediaShortcuts: (enabled: boolean) => void
-      heartbeat: () => void
-      listen: (fn: (type: string, device: Device, message?: string) => void) => void
-    }
+    pulse: PairApi &
+      BalanceApi & {
+        drafts: () => Promise<{ plans: Plan[]; config: string }>
+        load: () => Promise<{ data: Saved | null; remembered: string[] }>
+        save: (s: Saved) => Promise<void>
+        link: (model: Model, token: string, remember: boolean) => Promise<Device>
+        unlink: () => Promise<void>
+        forget: (m: Model) => Promise<void>
+        start: (
+          p: Plan,
+          l: Limits,
+          at: number,
+          videoMs?: number,
+          original?: boolean,
+          buttonResume?: boolean,
+        ) => Promise<Device>
+        drive: (settings: Drive, limits?: Limits, buttonResume?: boolean) => Promise<Device>
+        automation: (setting: PulseSetting) => Promise<boolean>
+        stroke: (side: Stroke | null, pulse?: Automation) => Promise<void>
+        strokeHeld: () => void
+        seek: (at: number) => Promise<Device>
+        companion: (
+          file: File,
+        ) => Promise<{ name: string; text: string } | { problem: string } | null>
+        stop: (pause?: boolean) => Promise<Device | undefined>
+        fullscreen: (enabled: boolean) => Promise<boolean>
+        mediaShortcuts: (enabled: boolean) => void
+        heartbeat: () => void
+        listen: (fn: (type: string, device: Device, message?: string) => void) => void
+      }
   }
 }
 export const pages = [
@@ -149,6 +154,7 @@ export function useDeck() {
     )
   const patch = (s: Partial<Saved>) => setData((d) => ({ ...d, ...s }))
   const [pumpTarget, setPumpTarget] = useState(0)
+  const balance = useBalance(fail)
   const pair = usePair(
     data,
     device,
@@ -165,6 +171,7 @@ export function useDeck() {
     note,
     fail,
     owner === 'media',
+    balance,
   )
   const pairedProject = usePairProject(
     pair.limits,
@@ -277,17 +284,69 @@ export function useDeck() {
     }
   }, [clip, mediaPump, track, mediaLimits, mediaModel, mediaEnd, original, manualOnly])
   const locked = playing || busy || !!warning || pair.engaged
-  const pilotAvailable = model === 'ultra' && !pair.engaged
+  const pilotAvailable = pair.engaged || !pump
+  const pilotMode = pair.engaged ? 'paired' : model === 'glide' ? 'glide' : 'ultra'
+  const pilotLimits = useMemo(
+    () =>
+      pair.engaged
+        ? {
+            ...pair.limits.ultra,
+            minutes: Math.min(pair.limits.ultra.minutes, pair.limits.glide.minutes),
+          }
+        : limits,
+    [pair.engaged, pair.limits, limits],
+  )
+  const [pulsing, setPulsing] = useState(false)
+  const [mutedPulses, mutePulses] = useState(false)
   const pilot = usePilot(
     data,
-    limits,
+    pilotLimits,
     patch,
     owner === 'autopilot',
     paused === 'autopilot',
-    busy || !!warning || !pilotAvailable,
+    busy || !!warning || !pilotAvailable || pulsing || pair.fault,
     editPilot,
+    pilotMode,
+    pair.limits.glide.speed,
   )
-  const otherPairMode = pair.engaged && (pair.playing || pair.studioBusy || pairedProject.playing)
+  const liveGlide = pair.engaged
+    ? pair.live && !pairedProject.playing
+    : !!(device && model === 'glide')
+  const balanceState = liveGlide ? balance.real : balance.sim
+  const pilotBlocked =
+    busy ||
+    !!warning ||
+    pair.fault ||
+    pair.stopping ||
+    (pair.engaged &&
+      (pair.playing ||
+        pair.studioBusy ||
+        pairedProject.playing ||
+        pair.mediaActive ||
+        (!pair.live && !pair.trial)))
+  const simulation = useMemo(() => {
+    if (pair.engaged) return pairedProject.playing ? pairedProject.timeline?.events : undefined
+    if (device || model !== 'glide') return
+    if (playing) return valveWindows(plan)
+    if (mediaPlaying && track) return valveWindows(track)
+  }, [
+    pair.engaged,
+    pairedProject.playing,
+    pairedProject.timeline,
+    device,
+    model,
+    playing,
+    plan,
+    mediaPlaying,
+    track,
+  ])
+  useSimulatedWindows(
+    simulation,
+    pair.engaged ? pairedProject.at : mediaPlaying ? playlist.at : sessionAt,
+    balance,
+  )
+  const otherPairMode =
+    pair.engaged && (pair.playing || pair.studioBusy || pairedProject.playing || pilot.running)
   const mediaBusy =
     busy ||
     (pair.engaged &&
@@ -348,6 +407,7 @@ export function useDeck() {
     if (!old) return
     bookmark.current = null
     if (old === 'autopilot') {
+      balance.cancel()
       if (reset) pilot.reset()
       else pilot.freeze(u.base + performance.now() - u.stamp)
     }
@@ -395,8 +455,11 @@ export function useDeck() {
   async function stop(reset = true) {
     if (pair.engaged) {
       const ticket = ++u.epoch
-      if (u.owner === 'media') release(reset)
-      else if (reset && (paused === 'media' || inMedia) && !otherPairMode) {
+      if (u.owner === 'media' || u.owner === 'autopilot') release(reset)
+      else if (reset && paused === 'autopilot') {
+        pilot.reset()
+        setPaused(null)
+      } else if (reset && (paused === 'media' || inMedia) && !otherPairMode) {
         playlist.reset()
         setPaused(null)
       }
@@ -443,7 +506,19 @@ export function useDeck() {
     } else mark(false)
     return ticket === u.epoch
   }
+  function pilotPair(d: MotorDrive, glide?: number) {
+    if (glide === undefined) throw Error('Missing paired Glide speed.')
+    return {
+      ultra: d.speed,
+      glide,
+      low: d.low,
+      high: d.high,
+      seconds: d.seconds,
+      pilot: pilotProgram(pilot.settings),
+    }
+  }
   async function startPilot(buttonResume = false) {
+    if (pilotBlocked) return
     if (!pilotAvailable || u.busy || u.owner === 'autopilot' || u.updating || u.seeking || warning)
       return
     const { command, time, initial } = pilot.prepare()
@@ -460,13 +535,17 @@ export function useDeck() {
     const ticket = ++u.epoch
     mark(true)
     try {
-      validateDrive(command, limits, model)
-      if (u.live) {
+      if (pair.engaged) {
+        await pair.pilotDrive(pilotPair(command, initial.applied.glideSpeed), true)
+        if (ticket !== u.epoch) return
+      } else if (u.live) {
+        validateDrive(command, limits, model)
         const d = await api.drive(command, limits, buttonResume)
         if (ticket !== u.epoch) return
         observe(d)
       }
       begin('autopilot', time)
+      if (!pilot.paused) mutePulses(false)
       pilot.started(initial)
     } catch (e) {
       if (ticket === u.epoch) fail(e)
@@ -474,14 +553,17 @@ export function useDeck() {
       if (ticket === u.epoch) mark(false)
     }
   }
-  async function editPilot(command: MotorDrive) {
+  async function editPilot(command: MotorDrive, glide?: number) {
     if (!pilotAvailable || u.owner !== 'autopilot' || u.busy || u.updating || warning) return false
     const ticket = u.epoch
     u.updating = true
     setUpdating(true)
     try {
-      validateDrive(command, limits, model)
-      if (u.live) {
+      if (pair.engaged) {
+        await pair.pilotDrive(pilotPair(command, glide), false)
+        if (ticket !== u.epoch || u.owner !== 'autopilot') return false
+      } else if (u.live) {
+        validateDrive(command, limits, model)
         const status = await api.drive(command)
         if (ticket !== u.epoch || u.owner !== 'autopilot') return false
         observe(status)
@@ -498,6 +580,70 @@ export function useDeck() {
       setUpdating(false)
     }
   }
+  async function triggerPilot(side: Stroke, manual = true) {
+    if (
+      u.owner !== 'autopilot' ||
+      pilotMode === 'ultra' ||
+      pulsing ||
+      u.busy ||
+      u.updating ||
+      warning ||
+      pair.fault ||
+      (!manual && (mutedPulses || pilot.view.override || pilot.waiting))
+    )
+      return
+    const ticket = u.epoch
+    u.updating = true
+    setPulsing(true)
+    try {
+      if (liveGlide) await api.pilotPulse(side, manual)
+      else
+        await new Promise<void>((resolve) => {
+          if (!balance.simulate(side, pilot.settings.width, false, resolve)) resolve()
+        })
+    } catch (e) {
+      if (ticket === u.epoch && u.owner === 'autopilot') {
+        await stop()
+        fail(e)
+      }
+    } finally {
+      u.updating = false
+      setPulsing(false)
+    }
+  }
+  const lastPulse = useRef(0)
+  useEffect(() => {
+    if (!pilot.running || pilotMode === 'ultra') {
+      lastPulse.current = pilot.at
+      return
+    }
+    const interval = cadenceMs[pilot.settings.cadence]
+    if (!interval) return
+    const index = Math.floor(pilot.at / interval)
+    const due = index * interval
+    if (!due || due <= lastPulse.current) return
+    if (pilot.at - due >= 350 || mutedPulses || pilot.view.override || u.busy || pulsing) {
+      lastPulse.current = due
+      return
+    }
+    // Allow a simultaneous motor update to finish, without replaying late cues.
+    if (pilot.waiting || u.updating) return
+    lastPulse.current = due
+    if (!pilot.end || pilot.at + pilot.settings.width < pilot.end)
+      void triggerPilot(pulseSide(pilot.settings, index), false)
+  }, [pilot.at, pilot.running, pilotMode])
+  useEffect(() => {
+    if (
+      pair.live &&
+      u.owner === 'autopilot' &&
+      (!pair.state?.values?.pilot || pair.state.phase !== 'running')
+    ) {
+      ++u.epoch
+      release(true)
+      mark(false)
+      if (pair.message) note(pair.message)
+    }
+  }, [pair.live, pair.state?.phase, !!pair.state?.values?.pilot, owner])
   async function drive(settings: Drive, update = false) {
     if (pair.engaged) return note('Return to one device in Settings before starting playback.')
     if (u.busy || u.seeking || warning || u.updating || update !== (u.owner === 'drive')) return
@@ -711,6 +857,16 @@ export function useDeck() {
       if (pair.message) note(pair.message)
     }
   }, [pair.live, pair.state?.phase, !!pair.state?.media, owner])
+  useEffect(() => {
+    if (
+      paused === 'autopilot' &&
+      pair.engaged &&
+      (pair.playing || pair.studioBusy || pairedProject.playing)
+    ) {
+      pilot.reset()
+      setPaused(null)
+    }
+  }, [paused, pair.engaged, pair.playing, pair.studioBusy, pairedProject.playing])
   function interrupted(why: string) {
     if (u.owner === 'media' && !u.seeking) {
       void stop(false)
@@ -718,6 +874,8 @@ export function useDeck() {
     }
   }
   function shortcut() {
+    if (pair.engaged && u.owner === 'autopilot') return stop(false)
+    if (pair.engaged && page === 7 && pilot.paused) return startPilot()
     if (pair.engaged) {
       if (u.owner === 'media' || (inMedia && !otherPairMode)) return play('media')
       if (pair.running) void pair.pauseStudio()
@@ -991,6 +1149,14 @@ export function useDeck() {
     pilot,
     startPilot,
     pilotAvailable,
+    pilotBlocked,
+    triggerPilot,
+    pulsing,
+    mutedPulses: pilot.active && mutedPulses,
+    mutePulses,
+    balance,
+    balanceState,
+    liveGlide,
     go,
     pairSetup,
     canOpenPair,

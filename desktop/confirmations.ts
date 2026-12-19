@@ -1,3 +1,4 @@
+import { programKey } from '../src/strokeBalance.ts'
 import { check, type Drive, type Model, type Limits, type Plan } from '../src/engine.ts'
 import { pulses, type PulseSetting } from '../src/glide.ts'
 import { vacuumLabel } from '../src/pressure.ts'
@@ -45,8 +46,10 @@ export function boundsFor(model: Model, limits: Limits, start: Start) {
   const preset =
     drive && 'automation' in drive && drive.automation ? presetKey(drive.automation) : ''
   check(!preset || model === 'glide', 'Vacuum automation requires VacuGlide 2.')
+  if (drive && 'glidePilot' in drive && drive.glidePilot) valves = programKey(drive.glidePilot)
   const mode =
-    drive && 'autopilot' in drive && drive.autopilot
+    drive &&
+    (('autopilot' in drive && drive.autopilot) || ('glidePilot' in drive && drive.glidePilot))
       ? drive.seconds
         ? 'autopilot'
         : 'continuous'

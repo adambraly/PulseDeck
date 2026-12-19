@@ -17,6 +17,8 @@ import { checkLength, compilePlayback } from '../src/sync.ts'
 import { pulseLabel, type Stroke, type Automation } from '../src/glide.ts'
 import { hasValves } from '../src/profiles.ts'
 import { strokeName, ruleLabel } from '../src/glide.ts'
+import { StrokeBalance, programKey, programLabel, type ValveLimits } from '../src/strokeBalance.ts'
+import { valves } from '../src/glide.ts'
 import { pilotLibrary } from '../src/autopilot.ts'
 import { Controller } from './controller.ts'
 import { compilePair, type PairProject } from '../src/pairProject.ts'
@@ -53,6 +55,7 @@ import {
 } from '../src/engine.ts'
 let win: BrowserWindow, db: DatabaseSync, controller: Controller | undefined
 let pair: PairController | undefined
+let ledger: StrokeBalance
 let timing: PairLogs
 let studioApproval: string | undefined
 let pairApproval: PairValues | undefined
@@ -113,6 +116,7 @@ function createController(model: Model, token: string) {
     if (pair?.owns(c)) pair.changed()
     else if (controller === c) notice(...args)
   })
+  if (model === 'glide') c.balance = ledger
   return c
 }
 function disconnect() {
@@ -167,6 +171,41 @@ async function init() {
   db.exec(
     'PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL);',
   )
+  ledger = new StrokeBalance(JSON.parse(get('stroke-balance') || 'null'), (state) => {
+    put('stroke-balance', JSON.stringify(state))
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('balance-notice', state)
+  })
+  handle('valve-balance', (limits?: ValveLimits, reset = false) => {
+    if (limits) {
+      const glide = pair?.glide ?? (controller?.model === 'glide' ? controller : undefined)
+      check(
+        !linking &&
+          !closing &&
+          !confirming &&
+          (!pair || pair.idle) &&
+          (!reset || !!glide) &&
+          (!glide ||
+            (!glide.active &&
+              !glide.loading &&
+              !glide.uncertain &&
+              !offline(glide.device) &&
+              valves(glide.device) === 'closed')),
+        'Stop playback and verify both valves before changing limits.',
+      )
+      ledger.configure(limits, reset === true)
+      confirmations.reset()
+      pairApproval = undefined
+      studioApproval = undefined
+    }
+    return ledger.state
+  })
+  handle('pilot-pulse', async (side: Stroke, manual = false) => {
+    if (closing || linking || confirming || Date.now() - lastBeat > 5000) return false
+    return pair
+      ? pair.pilotPulse(side, manual === true)
+      : (controller?.pilotPulse(side, manual === true) ?? false)
+  })
   confirmations.everyStart = JSON.parse(get('app') || 'null')?.confirmEveryStart === true
   session.defaultSession.setPermissionRequestHandler((_, __, cb) => cb(false))
   win = new BrowserWindow({
@@ -289,6 +328,8 @@ async function init() {
     const copy: Saved = {
       plans: data.plans,
       autopilot: pilotLibrary(data.autopilot),
+      glidePilot: pilotLibrary(data.glidePilot),
+      pairedPilot: pilotLibrary(data.pairedPilot),
       pairedProjects: data.pairedProjects,
       pairRatings: data.pairRatings?.map(savedRating),
       favorites: data.favorites,
@@ -681,6 +722,9 @@ async function init() {
     const needs =
       confirmations.everyStart ||
       !approved ||
+      (values.pilot ? programKey(values.pilot) : '') !==
+        (approved.pilot ? programKey(approved.pilot) : '') ||
+      (!!values.pilot && Boolean(values.seconds) !== Boolean(approved.seconds)) ||
       limits.ultra.speed > approved.ultra ||
       limits.glide.speed > approved.glide ||
       limits.ultra.low < approved.low ||
@@ -693,7 +737,7 @@ async function init() {
         const r = await dialog.showMessageBox(win, {
           type: 'warning',
           title: 'Confirm Paired Mode',
-          message: 'Start both devices?',
+          message: values.pilot ? 'Start Autopilot on both devices?' : 'Start both devices?',
           detail:
             'AI Ultra · ' +
             values.ultra +
@@ -703,7 +747,11 @@ async function init() {
             values.high +
             '% travel\nVacuGlide 2 · ' +
             values.glide +
-            '% speed · Manual valve buttons\n' +
+            '% speed · ' +
+            (values.pilot
+              ? programLabel(values.pilot) + ' · Automatic speed changes'
+              : 'Manual valve buttons') +
+            '\n' +
             (values.seconds
               ? 'Shared timer · ' + values.seconds + ' seconds'
               : 'Timer off · Runs until stopped') +
@@ -741,6 +789,7 @@ async function init() {
           low: limits.ultra.low,
           high: limits.ultra.high,
           seconds: values.seconds,
+          pilot: values.pilot,
         }
       }
       return current.snapshot()
@@ -845,11 +894,12 @@ async function init() {
     const c = controller
     if (!c || linking || confirming || closing || Date.now() - lastBeat > 5000)
       throw Error('Device unavailable.')
-    const pilot = 'autopilot' in drive && drive.autopilot
+    const glidePilot = 'glidePilot' in drive && drive.glidePilot
+    const pilot = ('autopilot' in drive && drive.autopilot) || !!glidePilot
     if (pilot)
       check(
-        c.model === 'ultra' && !pair && c.device.events,
-        'Autopilot needs the Ultra button connection. Reconnect before starting.',
+        c.model === (glidePilot ? 'glide' : 'ultra') && !pair && c.device.events,
+        'Autopilot needs the button connection. Reconnect before starting.',
       )
     if (buttonResume) check(pilot && limits && c.canResumePilot, 'Autopilot is no longer paused.')
     if (!limits) return snapshot(await c.drive(drive))
@@ -859,7 +909,11 @@ async function init() {
     try {
       const pump = 'targetInHg' in drive
       const scope = boundsFor(c.model, limits, { drive })
-      const automation = !pump && drive.automation ? pulseLabel(drive.automation) : 'Off'
+      const automation = glidePilot
+        ? 'Autopilot · Automatic speed changes · ' + programLabel(glidePilot)
+        : !pump && drive.automation
+          ? pulseLabel(drive.automation)
+          : 'Off'
       const setting = pump
         ? drive.targetInHg.toFixed(1) + ' inHg (' + zone(drive.targetInHg) + ' dial zone)'
         : drive.speed +

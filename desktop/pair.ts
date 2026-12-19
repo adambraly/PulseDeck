@@ -53,7 +53,7 @@ export class PairController {
   private readings: PairReading[] = []
   private logs?: PairLogs
   private log?: TimingSession
-  private beginLog(mode: 'manual' | 'studio' | 'media', at: number) {
+  private beginLog(mode: 'manual' | 'studio' | 'media' | 'autopilot', at: number) {
     this.log = this.logs?.start(mode, at, {
       ultra: this.ultra.idleReplies,
       glide: this.glide.idleReplies,
@@ -629,7 +629,7 @@ export class PairController {
     check(this.idle, 'Wait until both devices are idle.')
     this.ready()
     const commands = pairCommands(values, limits)
-    this.beginLog('manual', 0)
+    this.beginLog(values.pilot ? 'autopilot' : 'manual', 0)
     const ticket = ++this.revision
     const current = () => check(ticket === this.revision && !this.closed, 'Paired start cancelled.')
     this.phase = 'starting'
@@ -671,6 +671,10 @@ export class PairController {
     this.changing = true
     try {
       check(previous.seconds === v.seconds, 'Stop both before changing the run timer.')
+      check(
+        JSON.stringify(v.pilot) === JSON.stringify(previous.pilot),
+        'Stop both before changing the Autopilot valve program.',
+      )
       const commands = pairCommands(v, this.limits)
       const changed = pairModels.filter(
         (m) =>
@@ -688,6 +692,16 @@ export class PairController {
       this.changing = false
     }
   }
+  async pilotPulse(side: Stroke, manual: boolean) {
+    if (!this.values?.pilot || this.phase !== 'running' || this.holding || this.changing)
+      return false
+    this.holding = true
+    try {
+      return await this.glide.pilotPulse(side, manual)
+    } finally {
+      this.holding = false
+    }
+  }
   async stroke(side: Stroke | null) {
     if (side === null) {
       await this.glide.stroke(null)
@@ -696,6 +710,7 @@ export class PairController {
     check(
       this.phase === 'running' &&
         !this.run &&
+        !this.values?.pilot &&
         !this.changing &&
         !this.holding &&
         (!this.media || (this.media.glide > 0 && !this.media.adjusting && !this.ultra.loading)),
@@ -742,7 +757,7 @@ export class PairController {
           (m, i) => results[i].status === 'rejected' || this[m].uncertain || this[m].active,
         )
         this.since = 0
-        if (this.values) {
+        if (this.values && !this.values.pilot) {
           const { ultra, glide, low, high } = this.values
           this.lastManual = { ultra, glide, low, high }
         }

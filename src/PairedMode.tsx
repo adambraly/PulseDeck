@@ -83,10 +83,10 @@ export function PairSetup({ d, back }: Props & { back: () => void }) {
       </div>
       <p>
         {p.live
-          ? 'Use both devices in Manual Drive or Session Studio. Stop both before disconnecting.'
+          ? 'Use both devices in Manual Drive, Autopilot, Session Studio or Media Center. Stop both before disconnecting.'
           : p.trial
-            ? 'Manual Drive is in simulation. You can connect both devices here after stopping.'
-            : 'Use AI Ultra and VacuGlide 2 together in Manual Drive or Session Studio. Enable online mode on each device before connecting.'}
+            ? 'Paired simulation is active. Stop playback to connect both devices here.'
+            : 'Pair AI Ultra and VacuGlide 2 for Manual Drive, Autopilot, Session Studio and Media Center. Enable online mode on both before connecting.'}
       </p>
       <div className="pair-grid pair-entry">
         {pairModels.map((m) => {
@@ -401,6 +401,36 @@ function Motor({ d, m }: Props & { m: PairModel }) {
 export function PairOverview({ d }: { d: Deck }) {
   const p = d.pair,
     q = d.pairedProject
+  if (d.pilot.active)
+    return (
+      <section className="panel stack pair-overview">
+        <h2>
+          <Link2 />
+          Paired Autopilot · {d.pilot.paused ? 'Paused' : p.live ? 'Live' : 'Simulation'}
+        </h2>
+        <div className="row wrap">
+          <b>{d.nowTitle}</b>
+          <small>
+            {clock(d.pilot.at)} ·{' '}
+            {d.pilot.hidden
+              ? 'Preview hidden'
+              : 'Ultra ' + d.pilot.current.speed + '% · Glide ' + d.pilot.current.glideSpeed + '%'}
+          </small>
+        </div>
+        <div className="row">
+          <button className="primary" onClick={() => d.go(7)}>
+            Open Autopilot <ArrowRight size={16} />
+          </button>
+          <button
+            className="secondary"
+            disabled={d.pilotBlocked}
+            onClick={() => void (d.pilot.running ? d.stop(false) : d.startPilot())}
+          >
+            {d.pilot.running ? 'Pause Autopilot' : 'Resume Autopilot'}
+          </button>
+        </div>
+      </section>
+    )
   if (p.mediaActive)
     return (
       <section className="panel stack pair-overview">
@@ -509,6 +539,9 @@ export function PairOverview({ d }: { d: Deck }) {
       )}
       <div className="apart wrap">
         <div className="row wrap">
+          <button className="secondary" onClick={() => d.go(7)}>
+            Autopilot
+          </button>
           <button className="secondary" onClick={() => d.go(2)}>
             Generator
           </button>
@@ -737,6 +770,16 @@ export function PairedMode({ d }: Props) {
   const release = useRef(p.release)
   release.current = p.release
   useEffect(() => () => release.current(), [])
+  if (d.pilot.running)
+    return (
+      <section className="panel stack">
+        <h2>Paired Autopilot</h2>
+        <p>Stop both devices before starting Manual Drive.</p>
+        <button className="secondary fit" onClick={() => d.go(7)}>
+          Open Autopilot
+        </button>
+      </section>
+    )
   if (p.mediaActive || p.state?.media)
     return (
       <section className="panel stack">

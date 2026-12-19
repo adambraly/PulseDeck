@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Limits, MotorDrive, Saved } from './engine.ts'
 import {
   advance,
+  withGlide,
+  pilotProgram,
+  type PilotMode,
   fitPilot,
   leaveOverride,
   newCourse,
@@ -28,23 +31,43 @@ export function usePilot(
   running: boolean,
   paused: boolean,
   blocked: boolean,
-  send: (d: MotorDrive) => Promise<boolean>,
+  send: (d: MotorDrive, glide?: number) => Promise<boolean>,
+  mode: PilotMode,
+  glideCap: number,
 ) {
   const [at, setAt] = useState(0)
   const [flight, setFlight] = useState<Flight | null>(null)
   const [preview, setPreview] = useState(() => newCourse(randomSeed()))
-  const library = useMemo(() => pilotLibrary(data.autopilot), [data.autopilot])
-  const settings = useMemo(() => fitPilot(library?.current, limits), [library, limits])
+  const field = mode === 'paired' ? 'pairedPilot' : mode === 'glide' ? 'glidePilot' : 'autopilot'
+  const savedLibrary = data[field]
+  const library = useMemo(() => pilotLibrary(savedLibrary), [savedLibrary])
+  const settings = useMemo(
+    () => fitPilot(library?.current, limits, glideCap),
+    [library, limits, glideCap],
+  )
   const profiles = library?.profiles ?? []
   const hidden = !!library?.hidePreview
   const active = running || paused
   const course = active && flight ? flight : preview
   const time = active ? at : 0
-  const view = useMemo(
-    () => pilotView(settings, limits, course, time),
-    [settings, limits, course, time],
-  )
   const end = settings.minutes * 60000
+  const view = useMemo(
+    () =>
+      withGlide(
+        pilotView(
+          mode === 'glide' ? { ...settings, area: 'Full' } : settings,
+          limits,
+          course,
+          time,
+        ),
+        mode,
+        settings,
+        course,
+        time,
+        end,
+      ),
+    [settings, limits, course, time, mode, end],
+  )
   const current = running && flight ? flight.applied : view.target
   const waiting = running && !sameTarget(current, view.target)
   const [editing, setEditing] = useState(false)
@@ -59,8 +82,9 @@ export function usePilot(
         minutes: active ? settings.minutes : (delta.minutes ?? settings.minutes),
       },
       limits,
+      glideCap,
     )
-    patch({ autopilot: { current, profiles: saved, hidePreview: hidden } })
+    patch({ [field]: { current, profiles: saved, hidePreview: hidden } })
   }
   function chooseOpening(opening: Opening) {
     if (active || blocked) return
@@ -76,12 +100,17 @@ export function usePilot(
   }
   function togglePreview() {
     // This preference is visual only. Keep it out of profiles and the resume key.
-    patch({ autopilot: { current: settings, profiles, hidePreview: !hidden } })
+    patch({ [field]: { current: settings, profiles, hidePreview: !hidden } })
+  }
+  function commandFor(target: Flight['applied'], seconds: number): MotorDrive {
+    return mode === 'glide'
+      ? { speed: target.speed, low: 0, high: 100, glidePilot: pilotProgram(settings), seconds }
+      : pilotCommand(target, seconds)
   }
   function prepare() {
     const time = paused ? at : 0
     const seconds = end ? Math.ceil((end - time) / 1000) : 0
-    const command = pilotCommand(view.target, seconds)
+    const command = commandFor(view.target, seconds)
     return { command, time, initial: { ...course, seconds, applied: view.target } }
   }
   function started(initial: Flight) {
@@ -115,7 +144,7 @@ export function usePilot(
   // target only after the preceding edit has been acknowledged.
   const latest = useRef({ send, flight, view })
   latest.current = { send, flight, view }
-  const { low, high, speed } = view.target
+  const { low, high, speed, glideSpeed } = view.target
   useEffect(() => {
     if (!running || blocked || editing) return
     if (view.done) {
@@ -129,7 +158,7 @@ export function usePilot(
         if (!flight || view.done || sameTarget(flight.applied, view.target)) return
         setEditing(true)
         try {
-          if (await send(pilotCommand(view.target, flight.seconds)))
+          if (await send(commandFor(view.target, flight.seconds), view.target.glideSpeed))
             setFlight((f) => f && { ...f, applied: view.target })
         } finally {
           setEditing(false)
@@ -138,8 +167,11 @@ export function usePilot(
       view.override ? 0 : 130,
     )
     return () => clearTimeout(timer)
-  }, [running, blocked, editing, low, high, speed, view.done, view.override, waiting])
+  }, [running, blocked, editing, low, high, speed, glideSpeed, view.done, view.override, waiting])
   return {
+    mode,
+    glideCap,
+    limits,
     settings,
     change,
     chooseOpening,

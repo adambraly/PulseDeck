@@ -1,3 +1,4 @@
+import { programKey, type ValveProgram } from './strokeBalance.ts'
 import { compatible, hasTravel, hasValves, peakSpeed } from './profiles.ts'
 import {
   strokeBudget,
@@ -70,6 +71,8 @@ export type Device = {
 }
 export type Saved = {
   autopilot?: import('./autopilot.ts').PilotLibrary
+  glidePilot?: import('./autopilot.ts').PilotLibrary
+  pairedPilot?: import('./autopilot.ts').PilotLibrary
   pairedProjects?: import('./pairProject.ts').PairProject[]
   pairRatings?: import('./paired.ts').PairRating[]
   plans: Plan[]
@@ -782,6 +785,7 @@ export function generate(
 }
 export type MotorDrive = {
   autopilot?: true
+  glidePilot?: ValveProgram
   speed: number
   low: number
   high: number
@@ -792,6 +796,13 @@ export type Drive = MotorDrive | { targetInHg: number; seconds: number }
 export function validateDrive(d: Drive, limits: Limits, model: Model) {
   checkLimits(limits)
   const pilot = 'autopilot' in d
+  if ('glidePilot' in d) {
+    check(
+      model === 'glide' && !pilot && !('targetInHg' in d) && !d.automation,
+      'Glide Autopilot requires a VacuGlide 2.',
+    )
+    programKey(d.glidePilot!)
+  }
   if (pilot)
     check(
       d.autopilot === true && model === 'ultra' && !('targetInHg' in d) && !d.automation,
@@ -812,5 +823,10 @@ export function validateDrive(d: Drive, limits: Limits, model: Model) {
       int(d.high, d.low + 10, limits.high, 'Travel maximum')
     }
   }
-  int(d.seconds, 0, pilot ? limits.minutes * 60 : Math.min(300, limits.minutes * 60), 'Run timer')
+  int(
+    d.seconds,
+    0,
+    pilot || 'glidePilot' in d ? limits.minutes * 60 : Math.min(300, limits.minutes * 60),
+    'Run timer',
+  )
 }

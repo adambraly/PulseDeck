@@ -1,6 +1,6 @@
 # PulseDeck
 
-**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **[Autopilot](#autopilot)** varies speed and travel on a single AI Ultra. **Paired Mode** combines AI Ultra and VacuGlide 2 for Manual Drive, Session Studio and video playback with independent Glide controls. You can simulate both tracks before connecting.
+**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **[Autopilot](#autopilot)** runs AI Ultra, VacuGlide 2 or both together. **Paired Mode** also combines the devices for Manual Drive, Session Studio and video playback with independent Glide controls. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
@@ -59,7 +59,7 @@ These examples use simulation and a silent test video. Select an image to see it
 | Model | Manual Drive | Sessions and media | Official guides |
 | --- | --- | --- | --- |
 | **Autoblow AI Ultra** | Motor speed, travel range and [Autopilot](#autopilot) | Position scripts and live seeking | [Wi-Fi setup](https://autoblowme.com/autoblow-ultra/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) |
-| **VacuGlide 2** | Motor speed, [stroke buttons and valve automation](#vacuglide-2-controls) | Speed scripts and live seeking. The device does not offer absolute positioning. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
+| **VacuGlide 2** | Motor speed, [Autopilot](#autopilot), [stroke buttons and valve automation](#vacuglide-2-controls) | Speed scripts and live seeking. The device does not offer absolute positioning. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
 | **VacuPump** | Vacuum target, release and optional timer | Pressure projects require sync-capable firmware. Pause before seeking. | [Wi-Fi setup](https://autoblowme.com/vacupump/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacupump/) · [Emergency release](https://autoblowme.com/vacupump/emergency-release) |
 
 > **Before you connect** — Automated tests use simulated devices. Read [Connecting hardware](#connecting-hardware) before a live run. A network failure can prevent a software stop. Keep the physical power or release control within reach.
@@ -158,7 +158,7 @@ Use `F`, the expand button or a double-click on the video to enter or leave full
 
 ## Autopilot
 
-Select **Autoblow AI Ultra** on its own, then open **Autopilot** between Manual Drive and Session Studio. Try **Start simulation** to see the pattern change without moving a device. **Start Autopilot** runs it on a connected Ultra. Set a **Run timer** before starting if you want a time limit. With the timer off, the patterns continue until you pause or stop.
+Select **Autoblow AI Ultra**, **VacuGlide 2** or **Pair two devices** in Settings, then open **Autopilot**. For a pair without hardware, choose **Try in simulation** first. Use **Start simulation** to preview the changing pattern. **Start Autopilot** runs one connected device. **Start both** runs the pair. Set a **Run timer** before starting if you want a time limit. With the timer off, the patterns continue until you pause or stop.
 
 **Starting pattern** sets the first pattern only. Choose any of the 12 options to preview its speed and travel, or choose **Random** and use the shuffle button for another draw. Start plays the pattern you previewed. Autopilot then changes patterns automatically, using all 12 in a shuffled order before repeating the set. The timer can end a session earlier.
 
@@ -168,20 +168,28 @@ Select **Autoblow AI Ultra** on its own, then open **Autopilot** between Manual 
 
 The original six patterns are Gradual build, Rolling wave, Double peak, Staircase, Slow drift and Quick shift. Swell and fade peaks in the middle, while Descending steps peaks early. Heartbeat groups short pulses in pairs. Fading echoes makes each surge smaller. Pendulum swings between two speeds. Surge and settle eases into a steadier pace after the peak.
 
-PulseDeck creates its own timed patterns locally and sends speed and travel changes through the [Ultra oscillator API](https://developers.autoblow.com/reference/http-api-v1-autoblow/). Live playback needs the Ultra button feed, a working network and PulseDeck running. It uses no AI service or script uploads. The orange line shows planned speed. The blue band shows the planned travel range for each step. The Ultra reports settings but does not measure the user’s response.
+PulseDeck generates timed patterns locally. It sends speed and travel changes through the [Ultra oscillator API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) and motor targets and valve requests through the [VacuGlide API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/). Keep PulseDeck open and each device online with its button feed connected. Autopilot uses no AI service or script uploads. The chart shows planned motor speeds and, for Ultra, travel. Valve marks show scheduled requests. Timing, pressure and physical position can differ from the plan.
+
+| VacuGlide 2 | AI Ultra + VacuGlide 2 |
+| --- | --- |
+| [![VacuGlide Autopilot in simulation with the two valve lanes](docs/screenshots/glide-autopilot.png)](docs/screenshots/glide-autopilot.png) | [![Paired Autopilot simulation with independent speed tracks and Dynamic coordination](docs/screenshots/paired-autopilot.png)](docs/screenshots/paired-autopilot.png) |
+
+**VacuGlide 2** varies motor speed. Automatic pulses start off. Before starting, choose Occasional (12 seconds), Regular (9 seconds) or Frequent (6 seconds), then select Minus only, Plus only or Both. Both alternates directions, beginning with Stroke −. Pulse length sets the requested time for automatic openings and manual taps, from 100 to 1,000 ms. A tap pauses automation until you choose **Resume pulses**. Busy, late or [limited](#vacuglide-stroke-limits) requests are skipped.
+
+**Paired Autopilot** gives each motor a separate speed range. Follow moves their speeds together. Inverse slows Glide as Ultra speeds up. Staggered follows one speed step behind. Independent chooses a separate Glide target at each change. Dynamic rotates between these approaches across patterns. Recovery brings Glide to its minimum. Coordination applies to motor targets. Valve requests follow the selected interval, independently of physical Ultra position. **Pause** and **Stop** apply to both devices.
 
 | Control | What it changes |
 | --- | --- |
-| **Intensity** | Warm-up, Low, Medium and High set the usual pace within your minimum and maximum speeds. The Ultra limits in Settings still apply. |
-| **Stroke area** | Dynamic moves between regions. Full uses the allowed range. Head uses the higher half of that range and Base the lower half. Custom lets you set the exact endpoints. |
+| **Intensity** | Warm-up, Low, Medium and High set the usual pace within your minimum and maximum speeds. Each device’s limits in Settings still apply. |
+| **Stroke area** (Ultra) | Dynamic moves between regions. Full uses the allowed range. Head uses the higher half of that range and Base the lower half. Custom lets you set the exact endpoints. |
 | **Edge control** | Gentle shortens the plateau and lengthens the slowdown. Intense reverses that balance. Moderate makes the two intervals similar. |
 | **Variability** | All three levels use the full pattern library. Subtle makes smaller timing and speed changes, Varied adds contrast, and Bold changes the pace and dynamic travel more often. |
 | **Transitions** | Smooth adds intermediate targets. Abrupt switches directly. Mixed varies the approach between patterns. |
 | **Recovery frequency** | Often, Regular and Occasional slow to the minimum speed every one, two or three patterns respectively. Recovery keeps the motor running. |
 
-Adjust the motion and rhythm while playing. **Skip** moves to a different pattern. **Finisher** holds the selected maximum speed across the permitted range, respecting Custom endpoints. **Return to pattern** picks up where you left off. The timer keeps counting during the override. **Pause** clears the override and freezes the timer. **Stop** ends the run. Browsing another page leaves the current run alone.
+Adjust the motion and rhythm while playing. **Skip** moves to a different pattern. **Finisher** uses each selected motor maximum, suspends automatic pulses and respects Custom endpoints on Ultra. **Return to pattern** picks up where you left off. The timer keeps counting during the override. **Pause** clears the override and freezes the timer. **Stop** ends the run. Browsing another page leaves the current run alone.
 
-While idle, use **Profiles** to save, replace, load or delete settings on this PC. Loading a profile applies the current Ultra limits and never starts playback. Profiles save the starting pattern, including the Random option. PulseDeck remembers your controls across launches. It never restores an active run or finisher.
+While idle, use **Profiles** to save, replace, load or delete settings on this PC. Each setup has its own profiles. Loading a profile applies current device limits and leaves the motors idle. Profiles save the starting pattern, including the Random option. PulseDeck remembers your controls across launches. It never restores an active run or finisher.
 
 ## Manual Drive
 
@@ -275,6 +283,17 @@ Explicit speed and travel limits stay with a saved project. Travel endpoints mus
 
 </details>
 
+### VacuGlide stroke limits
+
+Open **Settings → VacuGlide stroke limits** with VacuGlide 2 or the pair selected. The same limits cover Autopilot, Manual Drive, Studio playback including generated plans, and Media Center. Project restrictions can further reduce available openings. The chart can include requests that the live limits skip.
+
+- **Stroke +** defaults to +3 and **Stroke −** to −5. Set either limit to zero to disable that direction. Each confirmed opening changes the signed count by one. Each direction also has a net time limit of 300 ms per count, initially +900 ms and −1,500 ms.
+- Both limits apply. Three 300 ms plus openings put the balance at +3 and +900 ms. One 100 ms minus opening brings it to +2 and +800 ms. Only 100 ms is then available toward plus. A single 900 ms plus hold from zero uses all the plus time even though the count is only +1.
+- A hold requests closure at the remaining allowance. A timed request that would exceed it is skipped. **Max open (ms)** caps individual openings. **Closed gap (ms)** adds a minimum wait after confirmed closure. **Openings / min** caps requests across both directions in a rolling 60 seconds. Zero leaves each of these extra restrictions off.
+- Live balance persists on this PC across modes, runs, reconnections and restarts. Simulation has its own temporary balance and shares the configured limits. An unconfirmed opening or closure locks new requests. Check the device and valves, then use **Reset live balance** while connected and idle. Resetting clears the two balances for the selected environment and preserves the gap and minute restrictions. It sends no valve command.
+
+These values track PulseDeck requests, including how long you hold a button. They cannot measure actual open time, air volume, pressure or fit. A command from another controller is outside the balance. Opposite openings of equal length may have different physical effects. Network delays can affect closure.
+
 ### VacuGlide 2 controls
 
 The remote’s speed slider runs from zero to the configured limit. Zero ends a run. Hold **Stroke −** or **Stroke +** with a pointer, touch, Space or Enter. Releasing the button requests valve closure. These commands control individual valves. The device reports valve state without a pressure or absolute stroke measurement.
@@ -291,7 +310,7 @@ Expand **Vacuum automation** to select a direction and level. Automation is off 
 | Medium | 400 ms | 9 s |
 | High | 500 ms | 6 s |
 
-These presets use timing values from the [community VacuGlide remote](https://github.com/driftsyncone/vacuglide-panel/blob/main/src/control.cpp). Autoblow's public API documents individual valve commands. The exact timing and direction of the manufacturer's online presets are unverified. PulseDeck defaults to Stroke − and lets you select Stroke + independently. Actual valve timing depends on network and device response. A busy controller skips a pulse instead of queuing it. Automation applies only to single-device Manual Drive.
+These presets use timing values from the [community VacuGlide remote](https://github.com/driftsyncone/vacuglide-panel/blob/main/src/control.cpp). Autoblow's public API documents individual valve commands. The exact timing and direction of the manufacturer's online presets are unverified. PulseDeck defaults to Stroke − and lets you select Stroke + independently. Actual valve timing depends on network and device response. A busy controller skips a pulse instead of queuing it. These particular presets apply only to single-device Manual Drive. Autopilot has its own pulse settings.
 
 </details>
 
@@ -372,7 +391,7 @@ Use the .NET 10 SDK to package the Windows app with Network Check. The helper re
 | `npm run package` | Typecheck, test and assemble the app and Network Check in `release/PulseDeck`. |
 | `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
 
-Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Place a silent 30-second WebM at `test-output/paired.webm` to include paired player and fullscreen controls in this test. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--autopilot` for single-Ultra controls, `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
+Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Place a silent 30-second WebM at `test-output/paired.webm` to include paired player and fullscreen controls in this test. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--glide-pilot` for VacuGlide and paired Autopilot with shared stroke limits, `--autopilot` for single-Ultra controls, `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
 
 To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
 

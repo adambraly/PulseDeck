@@ -989,3 +989,32 @@ test('A timing log write failure never prevents playback or either stop', async 
   await pair.stop()
   for (const m of ['ultra', 'glide']) assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
 })
+
+test('paired Autopilot respects direction, cadence and the same live limits as manual controls', async (t) => {
+  const { pair, connect, log, states } = fake(t)
+  await connect()
+  const l = pair.glide.balance
+  l.configure({ ...l.state.limits, plus: 1 })
+  const pilot = { direction: 'Plus only', cadence: 'Frequent', width: 200 }
+  await pair.start({ ...initial, pilot }, limits)
+  await assert.rejects(pair.stroke('plus'))
+  assert.equal(await pair.pilotPulse('minus', false), false)
+  assert.equal(await pair.pilotPulse('plus', false), true)
+  assert.equal(l.state.count, 1)
+  assert.equal(l.state.ms, 200)
+  assert.equal(await pair.pilotPulse('plus', true), false)
+  assert.equal(await pair.pilotPulse('minus', true), true)
+  assert.equal(l.state.count, 0)
+  assert.equal(l.state.ms, 0)
+  assert.equal(await pair.pilotPulse('plus', false), false)
+  assert.equal(log.filter((x) => x === 'glide/valve/stroke-plus').length, 2)
+  assert.equal(await pair.pilotPulse('plus', true), true)
+  await pair.stop()
+  assert.equal(states.glide.strokePlusValve, false)
+  await pair.start(initial, limits)
+  const before = log.length
+  await pair.stroke('plus')
+  assert.equal(log.slice(before).filter((x) => x === 'glide/valve/stroke-plus').length, 0)
+  assert.equal(await pair.pilotPulse('minus', true), false)
+  await pair.stop()
+})

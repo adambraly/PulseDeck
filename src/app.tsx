@@ -29,6 +29,7 @@ import { useDeck, pages, type Deck } from './useDeck.ts'
 import { Logo, DeviceArt } from './visuals.tsx'
 import { StopButton, Switch, Range, Modal, Dual } from './ui.tsx'
 import { PumpMeter, VacuumLimit } from './Pump.tsx'
+import { BalanceStrip, ValveSettings } from './ValveBalance.tsx'
 import { Autopilot } from './AutopilotPanel.tsx'
 import { ManualDrive } from './ManualDrive.tsx'
 import { Dashboard } from './dashboard.tsx'
@@ -43,6 +44,7 @@ function Preferences({ d }: { d: Deck }) {
   return (
     <div className="stack">
       {paired ? <PairSetup d={d} back={() => d.go(5)} /> : <DeviceConnection d={d} />}
+      {(paired || d.model === 'glide') && <ValveSettings d={d} />}
       <div className="split equal">
         {paired ? (
           <PairLimitsPanel d={d} />
@@ -251,19 +253,21 @@ function App() {
               <i />
               {d.pair.fault
                 ? 'Check devices'
-                : d.pair.mediaActive
-                  ? d.pair.live
-                    ? 'Media · Playing'
-                    : 'Media · Simulation'
-                  : d.pair.sim
-                    ? 'Simulating'
-                    : d.pair.studio
-                      ? 'Studio · ' + d.pair.state?.phase
-                      : d.pair.playing
-                        ? 'Running'
-                        : d.pair.trial
-                          ? 'Simulation'
-                          : 'Idle'}
+                : d.pilot.running
+                  ? 'Autopilot · ' + (d.pair.live ? 'Live' : 'Simulation')
+                  : d.pair.mediaActive
+                    ? d.pair.live
+                      ? 'Media · Playing'
+                      : 'Media · Simulation'
+                    : d.pair.sim
+                      ? 'Simulating'
+                      : d.pair.studio
+                        ? 'Studio · ' + d.pair.state?.phase
+                        : d.pair.playing
+                          ? 'Running'
+                          : d.pair.trial
+                            ? 'Simulation'
+                            : 'Idle'}
             </span>
           </button>
         ) : (
@@ -332,6 +336,7 @@ function App() {
           />
         </header>
         <div className="content">
+          {(d.pair.engaged || d.model === 'glide') && current !== 5 && <BalanceStrip d={d} />}
           {d.pair.fault && (
             <div role="alert" className="alert critical">
               <TriangleAlert />

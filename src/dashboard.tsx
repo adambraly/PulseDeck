@@ -135,9 +135,15 @@ export function Dashboard({ d }: { d: Deck }) {
     session = !media && !drive && !auto
   const { current, settings } = d.pilot
   const pilotText =
-    d.pilot.hidden && !d.pilot.view.override
-      ? settings.min + '–' + settings.max + '% speed · ' + settings.area + ' travel'
-      : current.speed + '% speed · ' + current.low + '–' + current.high + '% travel'
+    d.model === 'glide'
+      ? (d.pilot.hidden ? settings.min + '–' + settings.max : current.speed) +
+        '% speed · ' +
+        (settings.cadence === 'Off' || d.mutedPulses || d.pilot.view.override
+          ? 'Valves manual'
+          : settings.cadence + ' pulses')
+      : d.pilot.hidden && !d.pilot.view.override
+        ? settings.min + '–' + settings.max + '% speed · ' + settings.area + ' travel'
+        : current.speed + '% speed · ' + current.low + '–' + current.high + '% travel'
   const clip = d.playlist.item
   const theme = auto ? 2 : drive ? 3 : media ? 1 : plan.theme
   const elapsed = d.now ? d.nowAt : at
@@ -199,7 +205,11 @@ export function Dashboard({ d }: { d: Deck }) {
             page: 7,
             name: 'Autopilot',
             icon: Orbit,
-            detail: auto ? title : settings.intensity + ' · ' + settings.area,
+            detail: auto
+              ? title
+              : settings.intensity +
+                ' · ' +
+                (d.model === 'glide' ? settings.cadence : settings.area),
             info: auto ? pilotText : 'Automatic patterns',
             color: '#77bcff',
           },

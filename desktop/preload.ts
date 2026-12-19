@@ -6,6 +6,10 @@ const call =
 contextBridge.exposeInMainWorld('pulse', {
   drafts: call('drafts'),
   load: call('load'),
+  valveBalance: call('valve-balance'),
+  watchBalance: (fn: (s: unknown) => void) =>
+    ipcRenderer.on('balance-notice', (_, state) => fn(state)),
+  pilotPulse: call('pilot-pulse'),
   save: call('save'),
   pairLogSetting: call('pair-log-setting'),
   openTimingFolder: call('pair-log-open'),

@@ -36,6 +36,7 @@ const servers = new Set(
   ].map((n) => n + '.autoblowapi.com'),
 )
 type Notify = (type: string, device: Device, message?: string) => void
+import { StrokeBalance, programKey, cadenceMs, type ValveProgram } from '../src/strokeBalance.ts'
 type StrokeHold = {
   side: Stroke
   pulse: boolean
@@ -46,6 +47,7 @@ type StrokeHold = {
   closed: Promise<void>
 }
 export class Controller {
+  balance = new StrokeBalance()
   private hold?: StrokeHold
   manualHolds: import('../src/paired.ts').ManualHolds = {}
   private valveRevision = 0
@@ -115,6 +117,8 @@ export class Controller {
   timing?: TimingSession
   private manual?: {
     autopilot?: boolean
+    glidePilot?: ValveProgram
+    nextPulse?: number
     limits: Limits
     seconds: number
     targetKpa?: number
@@ -420,6 +424,7 @@ export class Controller {
       this.device.mode !== 'SYNC_SCRIPT_PLAYING' ||
       valves(this.device) !== 'closed' ||
       performance.now() >= this.deadline ||
+      !this.balance.allows(side, width) ||
       !this.sequence.budget.reserve(side)
     )
       return false
@@ -653,6 +658,7 @@ export class Controller {
           performance.now() < this.deadline &&
           this.device.mode === 'SYNC_SCRIPT_PLAYING' &&
           valves(this.device) === 'closed' &&
+          this.balance.allows(window.side, Math.max(1, Math.floor(window.end - now))) &&
           seq.budget.reserve(window.side)
         ) {
           void this.openValve(window.side, Math.max(1, Math.floor(window.end - now)), true).catch(
@@ -662,6 +668,36 @@ export class Controller {
       }
     }
     this.valveTimer = setTimeout(next, 0)
+  }
+  async pilotPulse(side: Stroke, manual: boolean) {
+    const p = this.manual?.glidePilot
+    check(
+      p && this.model === 'glide' && this.device.events && (side === 'minus' || side === 'plus'),
+      'Start Glide Autopilot first.',
+    )
+    if (
+      !p ||
+      !this.manual ||
+      this.loading ||
+      !this.gliding ||
+      this.hold ||
+      valves(this.device) !== 'closed'
+    )
+      return false
+    const now = performance.now()
+    if (now + p.width >= this.deadline) return false
+    if (!manual) {
+      if (
+        !cadenceMs[p.cadence] ||
+        now < (this.manual.nextPulse ?? 0) ||
+        (p.direction !== 'Both' && (p.direction === 'Plus only') !== (side === 'plus'))
+      )
+        return false
+      this.manual.nextPulse = now + cadenceMs[p.cadence] - 350
+    }
+    if (!this.balance.allows(side, p.width)) return false
+    await this.openValve(side, p.width, true)
+    return true
   }
   async stroke(side: Stroke | null, level: Automation = 'off') {
     check(this.model === 'glide', 'Stroke controls require VacuGlide 2.')
@@ -677,6 +713,7 @@ export class Controller {
     check(
       this.active &&
         this.manual &&
+        !this.manual.glidePilot &&
         !this.uncertain &&
         !this.stopping &&
         !this.loading &&
@@ -695,6 +732,9 @@ export class Controller {
         : s.operationalMode === 'SYNC_SCRIPT_PLAYING' &&
           s.syncScriptToken === this.script &&
           !s.syncScriptLoop
+    const charge = this.balance.begin(side, delay, !pulse)
+    if (!charge) return
+    let duration = 0
     const budget = this.sequence?.budget
     const path = 'valve/stroke-' + side
     let wake!: () => void
@@ -704,6 +744,7 @@ export class Controller {
     let timer: ReturnType<typeof setTimeout>
     const manualPair = !pulse && !!this.groupStop && !!this.manual
     const sent = performance.now()
+    let expired = false
     let confirmed = false
     const h: StrokeHold = {
       side,
@@ -712,12 +753,23 @@ export class Controller {
       released: false,
       renew: () => {
         clearTimeout(timer)
-        timer = setTimeout(h.release, delay)
+        timer = setTimeout(
+          () => {
+            expired = true
+            h.release()
+          },
+          Math.max(0, Math.min(delay, charge.cap - (performance.now() - sent))),
+        )
       },
       release: () => {
         if (h.released) return
         clearTimeout(timer)
         h.released = true
+        // Account for the requested interval. Windows timer jitter must not
+        // turn equal opposite pulses into a residual balance.
+        const planned = pulse ? delay : charge.cap
+        duration =
+          pulse && expired ? delay : Math.min(planned, Math.round(performance.now() - sent))
         wake()
         if (manualPair) {
           const lastMs = Math.round(performance.now() - sent)
@@ -743,9 +795,9 @@ export class Controller {
     let failed = false
     const opening = this.request(path, { valveState: true }, 1600)
       .then((state) => {
+        confirmed = expected(state) && valves(state) === side
         if (h.released) return
-        check(expected(state) && valves(state) === side, 'Stroke valve unconfirmed.')
-        confirmed = true
+        check(confirmed, 'Stroke valve unconfirmed.')
         budget?.confirm(side)
         this.read(state)
         this.notify('state', this.device)
@@ -767,6 +819,7 @@ export class Controller {
           ? reply
           : await this.request('state', undefined, 1600)
       check(valves(state) === 'closed', 'Stroke valve closure unconfirmed.')
+      charge.finish(duration, confirmed && !failed)
       if (this.active) {
         check(expected(state), 'Playback changed during a valve command.')
         this.read(state)
@@ -777,6 +830,7 @@ export class Controller {
     try {
       await h.closed
     } catch (error) {
+      charge.finish(duration, false)
       if (this.active) await this.stop('Valve command failed. Check the device.')
       throw error
     } finally {
@@ -833,7 +887,14 @@ export class Controller {
     validateDrive(settings, bounds, this.model)
     const autopilot = 'autopilot' in settings && settings.autopilot === true
     if (update) check(autopilot === !!this.manual?.autopilot, 'Drive mode changed.')
-    if (autopilot) check(!this.groupStop && this.device.events, 'Ultra button stream unavailable.')
+    const glidePilot = 'glidePilot' in settings ? settings.glidePilot : undefined
+    if (update)
+      check(
+        (glidePilot ? programKey(glidePilot) : '') ===
+          (this.manual?.glidePilot ? programKey(this.manual.glidePilot) : ''),
+        'Valve program changed.',
+      )
+    if (autopilot || glidePilot) check(this.device.events, 'Device button stream unavailable.')
     const ticket = ++this.ticket
     const current = () => check(ticket === this.ticket, 'Manual command cancelled.')
     this.loading = true
@@ -876,10 +937,11 @@ export class Controller {
             'Ultra settings changed outside Autopilot.',
           )
       }
+      if (glidePilot) check(this.device.events, 'Glide button stream unavailable.')
       const { seconds } = settings
       if (!update) {
         this.mediaEnd = 0
-        this.manual = { limits: { ...bounds }, seconds, autopilot }
+        this.manual = { limits: { ...bounds }, seconds, autopilot, glidePilot }
         this.active = true
         this.deadline = seconds ? performance.now() + seconds * 1000 : Infinity
         if (seconds) this.schedule(seconds * 1000, 0)

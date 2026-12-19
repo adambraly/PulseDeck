@@ -58,38 +58,7 @@ const size = (width, height) =>
     ({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setContentSize(x, y),
     [width, height],
   )
-async function testGlide() {
-  await size(1360, 910)
-  await click('Settings')
-  await click('VacuGlide 2')
-  await click('Manual Drive')
-  const remote = win.locator('.glide-remote')
-  const speed = remote.getByRole('slider', { name: 'Motor speed' })
-  const button = (name) => remote.getByRole('button', { name, exact: true })
-  const minus = button('Stroke −'),
-    plus = button('Stroke +')
-  assert.ok(await plus.isDisabled())
-  assert.equal(await speed.getAttribute('aria-orientation'), 'vertical')
-  assert.equal(await speed.getAttribute('max'), '40')
-  await remote.locator('summary').click()
-  assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
-  await click('Start simulation')
-  await button('Pulse Stroke +').click()
-  await button('Medium').click()
-  await snap('glide-demo')
-  await button('Pulse Stroke −').click()
-  await minus.focus()
-  await win.keyboard.down('Space')
-  await remote.getByText('Simulating Stroke −').waitFor()
-  assert.ok(await plus.isDisabled())
-  await win.keyboard.up('Space')
-  await remote.getByText('Simulating', { exact: true }).waitFor()
-  await speed.press('Home')
-  await button('Start simulation').waitFor()
-  assert.ok(await button('Start simulation').isDisabled())
-  await speed.fill('20')
-  await snap('glide-preview')
-  await click('Settings')
+async function mockGlide() {
   await app.evaluate(({ dialog }) => {
     const state = {
       operationalMode: 'ONLINE_CONNECTED',
@@ -129,6 +98,316 @@ async function testGlide() {
       return Response.json(state)
     }
   })
+}
+async function mockPair() {
+  await app.evaluate(({ dialog }) => {
+    const test = (globalThis.dualTest = {
+      writes: [],
+      dialogs: 0,
+      accept: false,
+      events: {},
+      states: {
+        ultra: { operationalMode: 'ONLINE_CONNECTED' },
+        glide: {
+          operationalMode: 'ONLINE_CONNECTED',
+          strokeMinusValve: false,
+          strokePlusValve: false,
+        },
+      },
+    })
+    dialog.showMessageBox = async (_, details) => {
+      if (!details.detail.includes('keep both power controls'))
+        throw Error('Missing paired safety disclosure')
+      test.dialogs++
+      if (test.cancelWithButton) {
+        test.events.ultra.enqueue(new TextEncoder().encode('event: pause-button-pressed\n\n'))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      return { response: test.accept ? 1 : 0 }
+    }
+    globalThis.fetch = async (url, options) => {
+      const parsed = new URL(url)
+      const token = options.headers['x-device-token'] ?? parsed.searchParams.get('deviceToken')
+      const model = token === 'mock-ultra' ? 'ultra' : token === 'mock-glide' ? 'glide' : ''
+      if (!model) throw Error('Wrong credential')
+      if (parsed.pathname === '/events/stream')
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              test.events[model] = c
+              options.signal.addEventListener('abort', () => c.close())
+            },
+          }),
+        )
+      const [, prefix, ...parts] = parsed.pathname.split('/')
+      if (prefix !== (model === 'ultra' ? 'autoblow' : 'vacuglide'))
+        throw Error('Crossed credential')
+      const route = parts.join('/')
+      if (route === 'info' || route === 'connected')
+        return Response.json({
+          connected: true,
+          deviceType: model === 'ultra' ? 'autoblow-ultra' : 'vacuglide',
+          cluster: 'us-east-1.autoblowapi.com',
+          firmwareVersion: 'mock',
+        })
+      const s = test.states[model]
+      if (options.method === 'PUT') {
+        test.writes.push(route)
+        const v =
+          options.body instanceof FormData
+            ? JSON.parse(await options.body.get('file').text())
+            : options.body
+              ? JSON.parse(options.body)
+              : {}
+        if (route === 'sync-script/upload-funscript') {
+          if (!Array.isArray(v.actions) || Object.keys(v).length !== 1)
+            throw Error('Unexpected paired script content')
+          Object.assign(s, {
+            operationalMode: 'SYNC_SCRIPT_PAUSED',
+            syncScriptToken: 'test-' + model,
+            syncScriptLoop: true,
+            syncScriptCurrentTime: 0,
+          })
+        } else if (route === 'sync-script/loop') s.syncScriptLoop = v.loop
+        else if (route === 'sync-script/offset') s.syncScriptOffsetTime = v.offsetTimeMs
+        else if (route === 'sync-script/start') {
+          s.operationalMode = 'SYNC_SCRIPT_PLAYING'
+          s.requestedAt = v.startTimeMs
+          s.reference = performance.now() - s.requestedAt
+        } else if (route === 'sync-script/stop') s.operationalMode = 'SYNC_SCRIPT_PAUSED'
+        else if (route === 'oscillate')
+          Object.assign(s, {
+            operationalMode: 'OSCILLATOR_PLAYING',
+            oscillatorTargetSpeed: v.speed,
+            oscillatorLowPoint: v.minY,
+            oscillatorHighPoint: v.maxY,
+          })
+        else if (route === 'target-speed')
+          Object.assign(s, { operationalMode: 'TARGET_SPEED_PLAYING', targetSpeed: v.targetSpeed })
+        else if (route === 'valve/stroke-minus') s.strokeMinusValve = v.valveState
+        else if (route === 'valve/stroke-plus') s.strokePlusValve = v.valveState
+        else if (route.endsWith('/stop'))
+          s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
+        else throw Error('Unexpected command')
+      }
+      if (
+        test.clockReplies?.[model]?.length &&
+        route === 'state' &&
+        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
+      ) {
+        const delay = test.clockReplies[model].shift()
+        const sampled = performance.now() - s.reference + (delay === 568 ? 22 : delay / 2)
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        return Response.json({ ...s, syncScriptCurrentTime: Math.round(sampled) })
+      }
+      if (
+        test.delay &&
+        model === 'glide' &&
+        route === 'state' &&
+        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
+      )
+        await new Promise((resolve) => setTimeout(resolve, test.delay))
+      if (s.operationalMode === 'SYNC_SCRIPT_PLAYING')
+        s.syncScriptCurrentTime = Math.round(performance.now() - s.reference)
+      return Response.json(s)
+    }
+  })
+}
+async function glidePilotChecks() {
+  const page = win.locator('.autopilot')
+  const button = (name) => win.getByRole('button', { name, exact: true }).first()
+  const pilot = (name) => page.getByRole('button', { name, exact: true })
+  const tap = async (name) => pilot(name).click()
+  const open = async () => {
+    await win.locator('aside').getByRole('button', { name: 'Autopilot', exact: true }).click()
+    await page.waitFor()
+  }
+  const stop = () => win.locator('header .stop').click()
+  const balance = () => win.evaluate(() => window.pulse.valveBalance())
+  const checkFits = async () =>
+    assert.ok(await win.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  const drawer = win.locator('.vb-settings')
+  await click('Settings')
+  await click('VacuGlide 2')
+  await drawer.locator('summary').click()
+  await drawer.getByLabel('Stroke + limit').fill('1')
+  await click('Save limits')
+  await drawer.getByText(/All modes.*\+1/).waitFor()
+  if (await drawer.locator('details[open]').count()) await drawer.locator('summary').click()
+  await open()
+  assert.equal(await page.getByText('Stroke area').count(), 0)
+  await tap('Frequent')
+  await tap('Both')
+  await win.locator('main').evaluate((m) => (m.scrollTop = 0))
+  await snap('glide-autopilot-demo')
+  await tap('Start simulation')
+  await tap('Tap Stroke +')
+  await win.waitForTimeout(400)
+  await win.locator('.vb-strip strong').filter({ hasText: '+1' }).waitFor()
+  assert.equal((await balance()).count, 0)
+  await stop()
+  await click('Settings')
+  await mockGlide()
+  await win.getByLabel('Device token').fill('fake-glide')
+  await click('Connect')
+  await button('Disconnect').waitFor()
+  await open()
+  await tap('Abrupt')
+  await tap('Start Autopilot')
+  await pilot('Pause').waitFor()
+  await win.locator('.vb-strip strong').filter({ hasText: '−1' }).waitFor({ timeout: 9800 })
+  await snap('autopilot-glide')
+  await tap('Pause')
+  await pilot('Resume').waitFor()
+  await tap('Resume')
+  await pilot('Pause').waitFor()
+  for (const expected of [0, 1, 1]) {
+    await tap('Tap Stroke +')
+    await win.waitForTimeout(420)
+    assert.equal((await balance()).count, expected)
+  }
+  const countOpen = () =>
+    app.evaluate(
+      () =>
+        globalThis.glideTest.writes.filter(([r, b]) => r === 'valve/stroke-plus' && b.valveState)
+          .length,
+    )
+  assert.equal(await countOpen(), 2)
+  await stop()
+  await pilot('Start Autopilot').waitFor()
+  await click('Manual Drive')
+  await click('Start device')
+  await button('End run').waitFor()
+  const plus = win.locator('.glide-remote .glide-hold button').last()
+  if (await plus.isEnabled()) await plus.press('Space')
+  assert.equal(await countOpen(), 2)
+  await stop()
+  await click('Settings')
+  await click('Disconnect')
+  await click('Pair two devices')
+  await click('Try in simulation')
+  await open()
+  await page
+    .getByRole('group', { name: 'Coordination' })
+    .getByRole('button', { name: 'Dynamic' })
+    .click()
+  await page
+    .getByRole('group', { name: 'Automatic pulses' })
+    .getByRole('button', { name: 'Regular' })
+    .click()
+  await tap('Both')
+  await win.locator('main').evaluate((m) => (m.scrollTop = 0))
+  if (await win.locator('.toast').isVisible()) await win.locator('.toast').click()
+  await snap('paired-autopilot-demo')
+  await size(940, 690)
+  await checkFits()
+  await snap('autopilot-pair-small')
+  await tap('Start simulation')
+  await pilot('Pause').waitFor()
+  await tap('Skip')
+  await page.getByText(/Pattern 2/).waitFor()
+  await stop()
+  await click('Settings')
+  await click('Back to one device')
+  await click('Pair two devices')
+  await mockPair()
+  await app.evaluate(() => {
+    globalThis.dualTest.accept = true
+  })
+  for (const [i, m] of ['ultra', 'glide'].entries())
+    await win
+      .locator('.pair-entry input')
+      .nth(i)
+      .fill('mock-' + m)
+  await click('Connect pair')
+  await button('Start both').waitFor()
+  await size(1360, 960)
+  await open()
+  await tap('Frequent')
+  await tap('Both')
+  await tap('Follow')
+  await tap('Start both')
+  await pilot('Pause').waitFor()
+  await win.waitForTimeout(450)
+  const states = () => app.evaluate(() => globalThis.dualTest.states)
+  assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PLAYING')
+  assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PLAYING')
+  await snap('autopilot-paired')
+  assert.equal((await balance()).count, 1)
+  await tap('Tap Stroke +')
+  await win.waitForTimeout(350)
+  assert.ok(!(await app.evaluate(() => globalThis.dualTest.writes.includes('valve/stroke-plus'))))
+  await tap('Tap Stroke −')
+  await win.waitForTimeout(450)
+  assert.equal((await balance()).count, 0)
+  await tap('Inverse')
+  await page.getByLabel('Glide maximum').fill('22')
+  await win.waitForTimeout(450)
+  assert.ok((await states()).glide.targetSpeed <= 22)
+  await tap('Pause')
+  await pilot('Resume').waitFor()
+  assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PAUSED')
+  assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  await tap('Resume')
+  await pilot('Pause').waitFor()
+  await click('Dashboard')
+  await click('Open Autopilot')
+  await tap('Hide preview')
+  await pilot('Show preview').waitFor()
+  await app.evaluate(() =>
+    globalThis.dualTest.events.glide.enqueue(
+      new TextEncoder().encode('event: pause-button-pressed\n\n'),
+    ),
+  )
+  await pilot('Start both').waitFor()
+  assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PAUSED')
+  assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PAUSED')
+  assert.ok(
+    !(await app.evaluate(() => globalThis.dualTest.writes.some((x) => x.includes('upload')))),
+  )
+  await click('Settings')
+  await drawer.locator('summary').click()
+  await drawer.scrollIntoViewIfNeeded()
+  await snap('stroke-limits')
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: Glide and paired Autopilot, live and simulated limits, handoff, hardware stop, profiles and valve pulses',
+  )
+}
+
+async function testGlide() {
+  await size(1360, 910)
+  await click('Settings')
+  await click('VacuGlide 2')
+  await click('Manual Drive')
+  const remote = win.locator('.glide-remote')
+  const speed = remote.getByRole('slider', { name: 'Motor speed' })
+  const button = (name) => remote.getByRole('button', { name, exact: true })
+  const minus = button('Stroke −'),
+    plus = button('Stroke +')
+  assert.ok(await plus.isDisabled())
+  assert.equal(await speed.getAttribute('aria-orientation'), 'vertical')
+  assert.equal(await speed.getAttribute('max'), '40')
+  await remote.locator('summary').click()
+  assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
+  await click('Start simulation')
+  await button('Pulse Stroke +').click()
+  await button('Medium').click()
+  await snap('glide-demo')
+  await button('Pulse Stroke −').click()
+  await minus.focus()
+  await win.keyboard.down('Space')
+  await remote.getByText('Simulating Stroke −').waitFor()
+  assert.ok(await plus.isDisabled())
+  await win.keyboard.up('Space')
+  await remote.getByText('Simulating', { exact: true }).waitFor()
+  await speed.press('Home')
+  await button('Start simulation').waitFor()
+  assert.ok(await button('Start simulation').isDisabled())
+  await speed.fill('20')
+  await snap('glide-preview')
+  await click('Settings')
+  await mockGlide()
   await win.getByLabel('Device token').fill('fake-glide')
   await click('Connect')
   await win.getByRole('button', { name: 'Disconnect' }).waitFor()
@@ -1004,14 +1283,14 @@ async function autopilotChecks() {
   await press('Reset')
   await click('Settings')
   await click('VacuGlide 2')
-  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
+  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 1)
   await click('VacuPump')
   assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
   await click('Autoblow AI Ultra')
   await click('Pair two devices')
   await click('Try in simulation')
   await win.locator('.pair-transport').waitFor()
-  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
+  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 1)
   await click('Settings')
   await click('Back to one device')
   console.log(
@@ -1574,118 +1853,7 @@ async function pairChecks() {
   await tap('Settings')
   await win.locator('.pair-setup').waitFor()
   await snap('pair-setup-small')
-  await app.evaluate(({ dialog }) => {
-    const test = (globalThis.dualTest = {
-      writes: [],
-      dialogs: 0,
-      accept: false,
-      events: {},
-      states: {
-        ultra: { operationalMode: 'ONLINE_CONNECTED' },
-        glide: {
-          operationalMode: 'ONLINE_CONNECTED',
-          strokeMinusValve: false,
-          strokePlusValve: false,
-        },
-      },
-    })
-    dialog.showMessageBox = async (_, details) => {
-      if (!details.detail.includes('keep both power controls'))
-        throw Error('Missing paired safety disclosure')
-      test.dialogs++
-      if (test.cancelWithButton) {
-        test.events.ultra.enqueue(new TextEncoder().encode('event: pause-button-pressed\n\n'))
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      return { response: test.accept ? 1 : 0 }
-    }
-    globalThis.fetch = async (url, options) => {
-      const parsed = new URL(url)
-      const token = options.headers['x-device-token'] ?? parsed.searchParams.get('deviceToken')
-      const model = token === 'mock-ultra' ? 'ultra' : token === 'mock-glide' ? 'glide' : ''
-      if (!model) throw Error('Wrong credential')
-      if (parsed.pathname === '/events/stream')
-        return new Response(
-          new ReadableStream({
-            start(c) {
-              test.events[model] = c
-              options.signal.addEventListener('abort', () => c.close())
-            },
-          }),
-        )
-      const [, prefix, ...parts] = parsed.pathname.split('/')
-      if (prefix !== (model === 'ultra' ? 'autoblow' : 'vacuglide'))
-        throw Error('Crossed credential')
-      const route = parts.join('/')
-      if (route === 'info' || route === 'connected')
-        return Response.json({
-          connected: true,
-          deviceType: model === 'ultra' ? 'autoblow-ultra' : 'vacuglide',
-          cluster: 'us-east-1.autoblowapi.com',
-          firmwareVersion: 'mock',
-        })
-      const s = test.states[model]
-      if (options.method === 'PUT') {
-        test.writes.push(route)
-        const v =
-          options.body instanceof FormData
-            ? JSON.parse(await options.body.get('file').text())
-            : options.body
-              ? JSON.parse(options.body)
-              : {}
-        if (route === 'sync-script/upload-funscript') {
-          if (!Array.isArray(v.actions) || Object.keys(v).length !== 1)
-            throw Error('Unexpected paired script content')
-          Object.assign(s, {
-            operationalMode: 'SYNC_SCRIPT_PAUSED',
-            syncScriptToken: 'test-' + model,
-            syncScriptLoop: true,
-            syncScriptCurrentTime: 0,
-          })
-        } else if (route === 'sync-script/loop') s.syncScriptLoop = v.loop
-        else if (route === 'sync-script/offset') s.syncScriptOffsetTime = v.offsetTimeMs
-        else if (route === 'sync-script/start') {
-          s.operationalMode = 'SYNC_SCRIPT_PLAYING'
-          s.requestedAt = v.startTimeMs
-          s.reference = performance.now() - s.requestedAt
-        } else if (route === 'sync-script/stop') s.operationalMode = 'SYNC_SCRIPT_PAUSED'
-        else if (route === 'oscillate')
-          Object.assign(s, {
-            operationalMode: 'OSCILLATOR_PLAYING',
-            oscillatorTargetSpeed: v.speed,
-            oscillatorLowPoint: v.minY,
-            oscillatorHighPoint: v.maxY,
-          })
-        else if (route === 'target-speed')
-          Object.assign(s, { operationalMode: 'TARGET_SPEED_PLAYING', targetSpeed: v.targetSpeed })
-        else if (route === 'valve/stroke-minus') s.strokeMinusValve = v.valveState
-        else if (route === 'valve/stroke-plus') s.strokePlusValve = v.valveState
-        else if (route.endsWith('/stop'))
-          s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
-        else throw Error('Unexpected command')
-      }
-      if (
-        test.clockReplies?.[model]?.length &&
-        route === 'state' &&
-        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
-      ) {
-        const delay = test.clockReplies[model].shift()
-        const sampled = performance.now() - s.reference + (delay === 568 ? 22 : delay / 2)
-        await new Promise((resolve) => setTimeout(resolve, delay))
-        return Response.json({ ...s, syncScriptCurrentTime: Math.round(sampled) })
-      }
-      if (
-        test.delay &&
-        model === 'glide' &&
-        route === 'state' &&
-        s.operationalMode === 'SYNC_SCRIPT_PLAYING'
-      )
-        await new Promise((resolve) => setTimeout(resolve, test.delay))
-      if (s.operationalMode === 'SYNC_SCRIPT_PLAYING')
-        s.syncScriptCurrentTime = Math.round(performance.now() - s.reference)
-      return Response.json(s)
-    }
-  })
+  await mockPair()
   for (const [i, m] of ['ultra', 'glide'].entries())
     await win
       .locator('.pair-entry input')
@@ -2062,6 +2230,7 @@ async function run() {
   console.log('Initial render', await win.title())
   if (process.argv.includes('--pair-previews')) return previewChecks()
   if (process.argv.includes('--paired')) return pairChecks()
+  if (process.argv.includes('--glide-pilot')) return glidePilotChecks()
   if (process.argv.includes('--autopilot')) return autopilotChecks()
   if (process.argv.includes('--live')) return liveChecks()
   if (process.argv.includes('--quick')) return

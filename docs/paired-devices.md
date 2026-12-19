@@ -11,6 +11,12 @@ Choose **Pair two devices** at the top of **Settings** or in the device menu bes
 
 [![Both devices in Manual Drive](screenshots/paired-drive.png)](screenshots/paired-drive.png)
 
+## Paired Autopilot
+
+Choose **Autopilot** after pairing. Preview a starting pattern, select each motor’s speed range and choose Follow, Inverse, Staggered, Independent or Dynamic. Set optional Glide pulses before starting. A tap pauses automatic pulses. **Finisher** holds both selected maximum speeds and suspends automatic pulses. Both motors receive separate commands. The pattern runs locally without Studio script uploads or script clock comparisons.
+
+[Autopilot controls](../README.md#autopilot) describe the speed relationships. [VacuGlide stroke limits](../README.md#vacuglide-stroke-limits) cover every paired mode, including video controls and Studio. Switching between paired and single-device playback preserves the live balance. A simulation uses its own balance.
+
 ## Video with manual Glide control
 
 Choose [Media Center](../README.md#paired-video-controls) after pairing. **Start Ultra** uploads the video’s motion script to AI Ultra only. The media speed, travel and offset settings apply to that script. Use **Start Glide** separately during playback. Its speed slider respects the Glide limit in Settings. The manual stroke buttons work while the Glide motor runs. The video does not trigger valve openings.

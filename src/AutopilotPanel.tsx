@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, Fragment } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -22,6 +22,7 @@ import {
 import { choices, every, fitPilot, region, openers, type Opening } from './autopilot.ts'
 import { clock, clamp } from './engine.ts'
 import type { Deck } from './useDeck.ts'
+import { cadenceMs } from './strokeBalance.ts'
 import { Dual, Modal, Range, Switch } from './ui.tsx'
 import './autopilot.css'
 
@@ -41,7 +42,7 @@ function Profiles({ d, close }: { d: Deck; close: () => void }) {
   return (
     <Modal title="Autopilot profiles" close={close}>
       <p>
-        Save the current controls on this PC. Loading a profile respects your current Ultra limits
+        Save the current controls on this PC. Loading a profile respects your current device limits
         and leaves the device idle.
       </p>
       <form
@@ -77,7 +78,8 @@ function Profiles({ d, close }: { d: Deck; close: () => void }) {
                   change(p)
                   close()
                   d.note(
-                    JSON.stringify(p) === JSON.stringify(fitPilot(p, d.limits))
+                    JSON.stringify(p) ===
+                      JSON.stringify(fitPilot(p, d.pilot.limits, d.pilot.glideCap))
                       ? 'Profile loaded.'
                       : 'Profile adjusted to your current limits.',
                   )
@@ -85,8 +87,8 @@ function Profiles({ d, close }: { d: Deck; close: () => void }) {
               >
                 <strong className="truncate">{item.name}</strong>
                 <small>
-                  {p.opening} · {p.intensity} · {p.area} · {p.min}–{p.max}% speed ·{' '}
-                  {p.minutes ? p.minutes + ' min' : 'Continuous'}
+                  {p.opening} · {p.intensity} · {d.pilot.mode === 'glide' ? p.cadence : p.area} ·{' '}
+                  {p.min}–{p.max}% speed · {p.minutes ? p.minutes + ' min' : 'Continuous'}
                 </small>
               </button>
               {deleting === item.name ? (
@@ -126,6 +128,10 @@ function PatternChart({ d }: { d: Deck }) {
   const { view, active, end, at } = d.pilot
   const { block, elapsed, override, target } = view
   const ceiling = d.pilot.settings.max
+  const paired = d.pilot.mode === 'paired'
+  const glide = d.pilot.mode === 'glide'
+  const multi = paired || glide
+  const glideLine: string[] = []
   const length = override
     ? Math.max(1, end - at)
     : end
@@ -154,6 +160,10 @@ function PatternChart({ d }: { d: Deck }) {
       />,
     )
     const y = 94 - (s.speed / ceiling) * 85
+    if (paired) {
+      const y2 = 94 - ((s.glideSpeed ?? 0) / d.pilot.settings.glideMax) * 85
+      glideLine.push((i ? 'L' : 'M') + left + ' ' + y2, 'L' + right + ' ' + y2)
+    }
     line.push((i ? 'L' : 'M') + left + ' ' + y, 'L' + right + ' ' + y)
     return (
       <rect
@@ -176,12 +186,18 @@ function PatternChart({ d }: { d: Deck }) {
   const offset = clamp((elapsed / length) * 100, 0, 100)
   return (
     <div
-      className="ap-plot"
+      className={'ap-plot' + (multi ? ' ap-multi' : '')}
       role="img"
-      aria-label={'Planned speed and travel for ' + (override ? 'Finisher' : block.name)}
+      aria-label={
+        (glide
+          ? 'Planned speed and valve requests for '
+          : paired
+            ? 'Planned speeds, travel and valve requests for '
+            : 'Planned speed and travel for ') + (override ? 'Finisher' : block.name)
+      }
     >
       <div className="ap-axis">
-        <b>Speed</b>
+        <b>{paired ? 'Ultra' : glide ? 'Glide' : 'Speed'}</b>
         <small>0–{ceiling}%</small>
       </div>
       <div className="ap-chart">
@@ -204,15 +220,61 @@ function PatternChart({ d }: { d: Deck }) {
           />
         </svg>
       </div>
-      <div className="ap-axis">
-        <b>Travel</b>
-        <small>0–100%</small>
-      </div>
-      <div className="ap-chart ap-bands">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-          {bands}
-        </svg>
-      </div>
+      {paired && (
+        <>
+          <div className="ap-axis">
+            <b>Glide</b>
+            <small>0–{d.pilot.settings.glideMax}%</small>
+          </div>
+          <div className="ap-chart">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+              <path
+                d={glideLine.join(' ')}
+                fill="none"
+                stroke="#89cfff"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          </div>
+        </>
+      )}
+      {!glide && (
+        <>
+          <div className="ap-axis">
+            <b>Travel</b>
+            <small>0–100%</small>
+          </div>
+          <div className="ap-chart ap-bands">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+              {bands}
+            </svg>
+          </div>
+        </>
+      )}
+      {multi &&
+        (['minus', 'plus'] as const).map((side) => (
+          <Fragment key={side}>
+            <div className={'ap-axis ap-v' + side}>
+              <b>Stroke {side === 'minus' ? '−' : '+'}</b>
+            </div>
+            <div className={'ap-chart ap-valves ' + side}>
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+                {!d.mutedPulses &&
+                  view.cues
+                    .filter((c) => c.side === side)
+                    .map((c) => (
+                      <rect
+                        key={c.at}
+                        x={(100 * c.at) / length}
+                        width={Math.max(0.4, (100 * d.pilot.settings.width) / length)}
+                        height="100"
+                      />
+                    ))}
+              </svg>
+            </div>
+          </Fragment>
+        ))}
       {active && !override && (
         <div className="ap-cursor" aria-hidden>
           <i style={{ left: offset + '%' }} />
@@ -227,13 +289,24 @@ export function Autopilot({ d }: { d: Deck }) {
   const a = d.pilot
   const { settings: p, change, view, at, end, active, running, paused, current, course } = a
   const { override, step, next, nextName, remaining, block } = view
-  const l = d.limits
+  const l = a.limits
+  const paired = a.mode === 'paired'
+  const glide = a.mode === 'glide'
+  const multi = glide || paired
+  const live = paired ? d.pair.live : !!d.device
+  const name = paired ? 'AI Ultra + VacuGlide 2' : glide ? 'VacuGlide 2' : 'AI Ultra'
   const range = region(p.area, p, l)
-  const unavailable = !!d.device && !d.device.events
-  const locked = d.busy || !!d.warning || d.seeking
+  const unavailable = paired ? live && !d.pair.enabled : !!d.device && !d.device.events
+  const locked = d.pilotBlocked || d.seeking
   const final = end > 0 && at + remaining >= end
   const left = final ? end - at : remaining
-  const startText = paused ? 'Resume' : d.device ? 'Start Autopilot' : 'Start simulation'
+  const startText = paused
+    ? 'Resume'
+    : live
+      ? paired
+        ? 'Start both'
+        : 'Start Autopilot'
+      : 'Start simulation'
   const speedRange = p.min + '–' + p.max + '%'
   const masked = a.hidden && !override
   const random = p.opening === 'Random'
@@ -247,7 +320,7 @@ export function Autopilot({ d }: { d: Deck }) {
             <button
               key={option}
               aria-pressed={p[key] === option}
-              disabled={locked}
+              disabled={locked || (active && (key === 'direction' || key === 'cadence'))}
               onClick={() => change({ [key]: option })}
             >
               {option}
@@ -258,16 +331,52 @@ export function Autopilot({ d }: { d: Deck }) {
       </div>
     )
   }
+  const valveControls = multi && (
+    <div className="ap-controls">
+      <h2>Stroke valves</h2>
+      {options(
+        'cadence',
+        'Automatic pulses',
+        p.cadence === 'Off'
+          ? 'Only your taps can request an opening.'
+          : 'Request a pulse every ' + cadenceMs[p.cadence] / 1000 + ' seconds when ready.',
+      )}
+      {p.cadence !== 'Off' &&
+        options(
+          'direction',
+          'Direction',
+          p.direction === 'Both'
+            ? 'Alternate − and +, starting with −.'
+            : 'Only this direction is requested automatically.',
+        )}
+      <Range
+        name="Pulse length"
+        min={100}
+        max={1000}
+        step={50}
+        unit=" ms"
+        value={p.width}
+        disabled={locked || active}
+        on={(width) => change({ width })}
+      />
+      <small>
+        Set before starting. A tap pauses automation. The graph shows planned requests. Busy or
+        limited openings are skipped.
+      </small>
+    </div>
+  )
   return (
-    <div className="stack autopilot">
+    <div className={'stack autopilot' + (multi ? ' ap-glide' : '')}>
       <section className="panel ap-console">
         <div className="ap-summary">
           <div className="ap-pattern">
             <div className="eyebrow">
               <Orbit size={16} />
               {active
-                ? (paused ? 'Paused' : d.device ? 'Live' : 'Simulating') + ' · AI Ultra'
-                : 'Starting pattern'}
+                ? (paused ? 'Paused' : live ? 'Live' : 'Simulating') + ' · ' + name
+                : multi
+                  ? 'Starting pattern · ' + name
+                  : 'Starting pattern'}
             </div>
             {active ? (
               <h2>{override ? 'Finisher' : masked ? 'Autopilot' : block.name}</h2>
@@ -303,15 +412,35 @@ export function Autopilot({ d }: { d: Deck }) {
             )}
           </div>
           <div className="ap-stat">
-            <small>{masked ? 'Speed range' : active ? 'Speed' : 'Start speed'}</small>
+            <small>
+              {paired ? 'Ultra speed' : masked ? 'Speed range' : active ? 'Speed' : 'Start speed'}
+            </small>
             <strong>{masked ? speedRange : current.speed + '%'}</strong>
           </div>
-          <div className="ap-stat">
-            <small>{masked ? 'Travel limits' : 'Travel'}</small>
-            <strong>
-              {masked ? range.low : current.low}–{masked ? range.high : current.high}%
-            </strong>
-          </div>
+          {paired ? (
+            <div className="ap-stat">
+              <small>Glide speed</small>
+              <strong>
+                {masked ? p.glideMin + '–' + p.glideMax + '%' : current.glideSpeed + '%'}
+              </strong>
+            </div>
+          ) : glide ? (
+            <div className="ap-stat">
+              <small>Auto valves</small>
+              <strong>
+                {p.cadence === 'Off' || d.mutedPulses || override
+                  ? 'Off'
+                  : cadenceMs[p.cadence] / 1000 + 's'}
+              </strong>
+            </div>
+          ) : (
+            <div className="ap-stat">
+              <small>{masked ? 'Travel limits' : 'Travel'}</small>
+              <strong>
+                {masked ? range.low : current.low}–{masked ? range.high : current.high}%
+              </strong>
+            </div>
+          )}
           <div className="ap-stat">
             <small>{end ? 'Time left' : 'Elapsed'}</small>
             <strong>{clock(end ? Math.max(0, end - at) : at)}</strong>
@@ -366,11 +495,13 @@ export function Autopilot({ d }: { d: Deck }) {
                         nextName +
                         ' · ' +
                         next.speed +
-                        '% speed · ' +
-                        next.low +
-                        '–' +
-                        next.high +
-                        '% travel') +
+                        (glide
+                          ? '% speed'
+                          : (paired ? '% Ultra · ' : '% speed · ') +
+                            next.low +
+                            '–' +
+                            next.high +
+                            '% travel')) +
                     ' in ' +
                     Math.max(0, Math.ceil(left / 1000)) +
                     's'}
@@ -402,7 +533,7 @@ export function Autopilot({ d }: { d: Deck }) {
           </button>
           <button
             className="secondary"
-            disabled={!running || locked || override}
+            disabled={!running || locked || override || d.pulsing}
             onClick={a.skip}
             title="Move to the next pattern"
           >
@@ -411,14 +542,16 @@ export function Autopilot({ d }: { d: Deck }) {
           </button>
           <button
             className={'secondary ap-override' + (override ? ' engaged' : '')}
-            disabled={!running || locked}
+            disabled={!running || locked || d.pulsing}
             onClick={a.override}
             title={
-              'Hold ' +
-              p.max +
-              '% speed with ' +
-              (p.area === 'Custom' ? 'custom' : 'full permitted') +
-              ' travel until you return, pause or stop.'
+              multi
+                ? 'Hold the selected motor maximums with automatic pulses suspended.'
+                : 'Hold ' +
+                  p.max +
+                  '% speed with ' +
+                  (p.area === 'Custom' ? 'custom' : 'full permitted') +
+                  ' travel until you return, pause or stop.'
             }
           >
             {override ? (
@@ -429,7 +562,7 @@ export function Autopilot({ d }: { d: Deck }) {
             ) : (
               <>
                 <Flame />
-                Finisher · {p.max}%
+                Finisher · {p.max}%{paired ? ' / ' + p.glideMax + '%' : ''}
               </>
             )}
           </button>
@@ -444,10 +577,46 @@ export function Autopilot({ d }: { d: Deck }) {
             Profiles{a.profiles.length ? ' · ' + a.profiles.length : ''}
           </button>
         </div>
+        {multi && (
+          <div className="row wrap ap-more">
+            {(['minus', 'plus'] as const).map((side) => (
+              <button
+                key={side}
+                className={'secondary vb-' + side}
+                disabled={!running || d.pulsing || a.waiting || locked || d.balanceState?.uncertain}
+                onClick={() => {
+                  if (p.cadence !== 'Off') d.mutePulses(true)
+                  void d.triggerPilot(side)
+                }}
+              >
+                Tap Stroke {side === 'minus' ? '−' : '+'}
+              </button>
+            ))}
+            {running && p.cadence !== 'Off' && (
+              <button
+                className="secondary"
+                disabled={override}
+                onClick={() => d.mutePulses(!d.mutedPulses)}
+              >
+                {d.mutedPulses ? 'Resume pulses' : 'Pause pulses'}
+              </button>
+            )}
+            <small>
+              {paired ? (a.hidden ? p.coordination : view.coordination) + ' · ' : ''}
+              {p.width} ms per tap ·{' '}
+              {override || d.mutedPulses || p.cadence === 'Off'
+                ? 'Auto valves off'
+                : p.direction + ' every ' + cadenceMs[p.cadence] / 1000 + 's'}
+            </small>
+          </div>
+        )}
       </section>
+      {paired && locked && !running && (
+        <small>Stop the other paired run before starting Autopilot.</small>
+      )}
       {unavailable && (
         <p className="alert">
-          Waiting for the Ultra button connection. Reconnect in Settings if it stays unavailable.
+          Waiting for the device button connection. Reconnect in Settings if it stays unavailable.
         </p>
       )}
       <div className="split ap-grid">
@@ -455,13 +624,13 @@ export function Autopilot({ d }: { d: Deck }) {
           <div className="apart">
             <h2>
               <Gauge />
-              Motion
+              {paired ? 'Ultra motion' : glide ? 'Glide motor' : 'Motion'}
             </h2>
             <button
               className="textbtn"
               disabled={locked || active}
-              title="Restore defaults for this Ultra"
-              onClick={() => change(fitPilot(undefined, l))}
+              title="Restore defaults for this mode"
+              onClick={() => change(fitPilot(undefined, l, a.glideCap))}
             >
               <RotateCcw size={14} /> Reset
             </button>
@@ -471,14 +640,15 @@ export function Autopilot({ d }: { d: Deck }) {
             'Intensity',
             'Sets the usual pace within your ' + speedRange + ' speed range.',
           )}
-          {options(
-            'area',
-            'Stroke area',
-            p.area === 'Dynamic'
-              ? 'Moves between full travel and shorter regions.'
-              : range.low + '–' + range.high + '% of the Ultra’s travel.',
-          )}
-          {p.area === 'Custom' && (
+          {!glide &&
+            options(
+              'area',
+              'Stroke area',
+              p.area === 'Dynamic'
+                ? 'Moves between full travel and shorter regions.'
+                : range.low + '–' + range.high + '% of the Ultra’s travel.',
+            )}
+          {!glide && p.area === 'Custom' && (
             <Dual
               low={p.low}
               high={p.high}
@@ -509,6 +679,28 @@ export function Autopilot({ d }: { d: Deck }) {
               on={(max) => change({ max })}
             />
           </div>
+          {paired && (
+            <div className="ap-controls">
+              <h2>VacuGlide 2</h2>
+              <Range
+                name="Glide minimum"
+                min={1}
+                max={Math.max(2, a.glideCap)}
+                disabled={locked || a.glideCap === 1}
+                value={p.glideMin}
+                on={(glideMin) => change({ glideMin })}
+              />
+              <Range
+                name="Glide maximum"
+                min={1}
+                max={Math.max(2, a.glideCap)}
+                disabled={locked || a.glideCap === 1}
+                value={p.glideMax}
+                on={(glideMax) => change({ glideMax })}
+              />
+            </div>
+          )}
+          {glide && valveControls}
           <div className="ap-timer">
             <div className="apart">
               <b className="row">
@@ -541,6 +733,18 @@ export function Autopilot({ d }: { d: Deck }) {
             <Activity />
             Rhythm
           </h2>
+          {paired &&
+            options(
+              'coordination',
+              'Coordination',
+              {
+                Follow: 'Both speeds rise and fall together.',
+                Inverse: 'Glide slows as Ultra speeds up.',
+                Independent: 'Glide varies its speed independently at each step.',
+                Staggered: 'Glide follows one speed step behind.',
+                Dynamic: 'Change coordination automatically between patterns.',
+              }[p.coordination],
+            )}
           {options(
             'edge',
             'Edge control',
@@ -553,11 +757,13 @@ export function Autopilot({ d }: { d: Deck }) {
           {options(
             'variation',
             'Variability',
-            p.variation === 'Subtle'
-              ? 'Small changes in pace and longer stays in each region.'
-              : p.variation === 'Bold'
-                ? 'Larger contrasts and more frequent travel changes.'
-                : 'Vary the pace and timing within each pattern.',
+            glide
+              ? 'Adjust how much speed and timing vary.'
+              : p.variation === 'Subtle'
+                ? 'Small changes in pace and longer stays in each region.'
+                : p.variation === 'Bold'
+                  ? 'Larger contrasts and more frequent travel changes.'
+                  : 'Vary the pace and timing within each pattern.',
           )}
           {options(
             'transition',
@@ -576,15 +782,21 @@ export function Autopilot({ d }: { d: Deck }) {
                 ? 'after every pattern.'
                 : 'every ' + every[p.recovery] + ' patterns.'),
           )}
+          {paired && valveControls}
         </section>
       </div>
       <div className="apart ap-footer">
         <small>
-          Finisher uses {p.max}% speed and {p.area === 'Custom' ? 'custom' : 'full permitted'}{' '}
-          travel. Recovery is timed. Changes apply as you go.
+          {multi
+            ? 'Finisher uses the selected speed ceilings and suspends automatic pulses. Valve timing is estimated.'
+            : 'Finisher uses ' +
+              p.max +
+              '% speed and ' +
+              (p.area === 'Custom' ? 'custom' : 'full permitted') +
+              ' travel. Recovery is timed. Changes apply as you go.'}
         </small>
         <button className="textbtn" onClick={() => d.go(5)}>
-          Ultra limits <ArrowRight size={14} />
+          {multi ? 'Device limits' : 'Ultra limits'} <ArrowRight size={14} />
         </button>
       </div>
       {profiles && <Profiles d={d} close={() => setProfiles(false)} />}

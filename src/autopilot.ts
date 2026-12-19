@@ -1,3 +1,4 @@
+import { cadenceMs, pulseSide, type ValveProgram } from './strokeBalance.ts'
 import { clamp, type Limits, type MotorDrive } from './engine.ts'
 
 // Each beat pairs a share of the selected pace with a duration in seconds.
@@ -94,6 +95,9 @@ function patternFor(opening: Opening, c: Course) {
 }
 
 export const choices = {
+  cadence: ['Off', 'Occasional', 'Regular', 'Frequent'],
+  direction: ['Minus only', 'Plus only', 'Both'],
+  coordination: ['Follow', 'Inverse', 'Staggered', 'Independent', 'Dynamic'],
   intensity: ['Warm-up', 'Low', 'Medium', 'High'],
   area: ['Dynamic', 'Full', 'Head', 'Base', 'Custom'],
   edge: ['Gentle', 'Moderate', 'Intense'],
@@ -104,7 +108,17 @@ export const choices = {
 
 export type PilotSettings = {
   [K in keyof typeof choices]: (typeof choices)[K][number]
-} & { opening: Opening; min: number; max: number; low: number; high: number; minutes: number }
+} & {
+  glideMin: number
+  glideMax: number
+  width: number
+  opening: Opening
+  min: number
+  max: number
+  low: number
+  high: number
+  minutes: number
+}
 export type PilotProfile = { name: string; settings: PilotSettings }
 export type PilotLibrary = {
   current: PilotSettings
@@ -118,7 +132,11 @@ const full: Pick<Limits, 'speed' | 'low' | 'high' | 'minutes'> = {
   high: 100,
   minutes: 120,
 }
-export function fitPilot(input: Partial<PilotSettings> | undefined, limits = full): PilotSettings {
+export function fitPilot(
+  input: Partial<PilotSettings> | undefined,
+  limits = full,
+  glideCap = 100,
+): PilotSettings {
   const v = input ?? {}
   function option<K extends keyof typeof choices>(
     key: K,
@@ -134,6 +152,12 @@ export function fitPilot(input: Partial<PilotSettings> | undefined, limits = ful
   const max = num(v.max, limits.speed, 1, limits.speed)
   const low = num(v.low, limits.low, limits.low, limits.high - 10)
   return {
+    cadence: option('cadence', 'Off'),
+    direction: option('direction', 'Minus only'),
+    coordination: option('coordination', 'Follow'),
+    width: num(v.width, 300, 100, 1000),
+    glideMax: num(v.glideMax, glideCap, 1, glideCap),
+    glideMin: num(v.glideMin, 10, 1, num(v.glideMax, glideCap, 1, glideCap)),
     opening: v.opening && openers.includes(v.opening) ? v.opening : 'Gradual build',
     intensity: option('intensity', 'Medium'),
     area: option('area', 'Dynamic'),
@@ -164,7 +188,7 @@ export function pilotLibrary(value?: PilotLibrary): PilotLibrary | undefined {
   return { current: fitPilot(value.current), profiles, hidePreview: value.hidePreview === true }
 }
 export type Course = { seed: number; round: number; since: number; overrideAt?: number }
-export type Target = Pick<MotorDrive, 'speed' | 'low' | 'high'>
+export type Target = Pick<MotorDrive, 'speed' | 'low' | 'high'> & { glideSpeed?: number }
 export type PilotStep = Target & { name: string; ms: number }
 export type Flight = Course & { seconds: number; applied: Target }
 export function newCourse(seed: number): Course {
@@ -182,7 +206,9 @@ export function leaveOverride<T extends Course>(course: T, at: number): T {
   }
 }
 export function sameTarget(a: Target, b: Target) {
-  return a.speed === b.speed && a.low === b.low && a.high === b.high
+  return (
+    a.glideSpeed === b.glideSpeed && a.speed === b.speed && a.low === b.low && a.high === b.high
+  )
 }
 export function pilotCommand(target: Target, seconds: number): MotorDrive {
   return { autopilot: true, seconds, speed: target.speed, low: target.low, high: target.high }
@@ -294,4 +320,57 @@ export function pilotView(p: PilotSettings, limits: Limits, c: Course, at: numbe
     remaining: Math.max(0, pos + step.ms - elapsed),
     done: !override && elapsed >= block.ms,
   }
+}
+
+export type PilotMode = 'ultra' | 'glide' | 'paired'
+export function pilotProgram(p: PilotSettings): ValveProgram {
+  return { cadence: p.cadence, direction: p.direction, width: p.width }
+}
+export function withGlide(
+  view: ReturnType<typeof pilotView>,
+  mode: PilotMode,
+  p: PilotSettings,
+  c: Course,
+  _at: number,
+  end: number,
+) {
+  const coordination =
+    p.coordination === 'Dynamic'
+      ? choices.coordination[((c.seed >>> 0) + c.round) % 4]
+      : p.coordination
+  const block = view.block
+  const interval = cadenceMs[p.cadence]
+  const cues: { at: number; side: 'minus' | 'plus' }[] = []
+  if (mode !== 'ultra' && interval && !view.override) {
+    for (
+      let n = Math.floor(c.since / interval) + 1;
+      n * interval + p.width <= Math.min(c.since + block.ms, end || Infinity);
+      n++
+    )
+      cues.push({ at: n * interval - c.since, side: pulseSide(p, n) })
+  }
+  if (mode === 'paired') {
+    const rng = randomStream(c.seed ^ Math.imul(c.round + 1, 0x27d4eb2d))
+    const span = Math.max(1, p.max - p.min)
+    let last = 0.25
+    for (const step of block.steps) {
+      const pace = (step.speed - p.min) / span
+      const factor =
+        coordination === 'Inverse'
+          ? 1 - pace
+          : coordination === 'Independent'
+            ? rng()
+            : coordination === 'Staggered'
+              ? last
+              : pace
+      last = pace
+      step.glideSpeed =
+        step.name === 'Recovery'
+          ? p.glideMin
+          : Math.round(p.glideMin + (p.glideMax - p.glideMin) * factor)
+    }
+  }
+  const target: Target =
+    mode === 'paired' && view.override ? { ...view.target, glideSpeed: p.glideMax } : view.target
+  return { ...view, target, coordination, cues }
 }
