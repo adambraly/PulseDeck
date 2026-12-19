@@ -160,22 +160,28 @@ Use `F`, the expand button or a double-click on the video to enter or leave full
 
 Select **Autoblow AI Ultra** on its own, then open **Autopilot** between Manual Drive and Session Studio. Try **Start simulation** to see the pattern change without moving a device. **Start Autopilot** runs it on a connected Ultra. Set a **Run timer** before starting if you want a time limit. With the timer off, the patterns continue until you pause or stop.
 
-[![Autopilot simulation showing target speed, travel, the next change and rhythm controls](docs/screenshots/autopilot.png)](docs/screenshots/autopilot.png)
+**Starting pattern** sets the first pattern only. Choose any of the 12 options to preview its speed and travel, or choose **Random** and use the shuffle button for another draw. Start plays the pattern you previewed. Autopilot then changes patterns automatically, using all 12 in a shuffled order before repeating the set. The timer can end a session earlier.
 
-PulseDeck creates its own timed patterns locally and sends speed and travel changes through the [Ultra oscillator API](https://developers.autoblow.com/reference/http-api-v1-autoblow/). Live playback needs the Ultra button feed, a working network and PulseDeck running. It uses no AI service or script uploads. The graph shows planned speed. The Ultra reports settings but does not measure the user’s response.
+[![Autopilot starting pattern menu with a speed graph and travel band for Swell and fade](docs/screenshots/autopilot.png)](docs/screenshots/autopilot.png)
+
+**Hide preview** keeps the timer, limits and controls visible while hiding the graphs, upcoming changes and active pattern name. For a surprise start, hide the preview before choosing **Random**. Choose **Show preview** at any time to see the current pattern without restarting it. PulseDeck remembers this preference separately from your saved profiles.
+
+The original six patterns are Gradual build, Rolling wave, Double peak, Staircase, Slow drift and Quick shift. Swell and fade peaks in the middle, while Descending steps peaks early. Heartbeat groups short pulses in pairs. Fading echoes makes each surge smaller. Pendulum swings between two speeds. Surge and settle eases into a steadier pace after the peak.
+
+PulseDeck creates its own timed patterns locally and sends speed and travel changes through the [Ultra oscillator API](https://developers.autoblow.com/reference/http-api-v1-autoblow/). Live playback needs the Ultra button feed, a working network and PulseDeck running. It uses no AI service or script uploads. The orange line shows planned speed. The blue band shows the planned travel range for each step. The Ultra reports settings but does not measure the user’s response.
 
 | Control | What it changes |
 | --- | --- |
 | **Intensity** | Warm-up, Low, Medium and High set the usual pace within your minimum and maximum speeds. The Ultra limits in Settings still apply. |
 | **Stroke area** | Dynamic moves between regions. Full uses the allowed range. Head uses the higher half of that range and Base the lower half. Custom lets you set the exact endpoints. |
 | **Edge control** | Gentle shortens the plateau and lengthens the slowdown. Intense reverses that balance. Moderate makes the two intervals similar. |
-| **Variability** | Subtle uses two patterns with small changes, Varied uses four, and Bold uses six with greater contrasts. |
+| **Variability** | All three levels use the full pattern library. Subtle makes smaller timing and speed changes, Varied adds contrast, and Bold changes the pace and dynamic travel more often. |
 | **Transitions** | Smooth adds intermediate targets. Abrupt switches directly. Mixed varies the approach between patterns. |
 | **Recovery frequency** | Often, Regular and Occasional slow to the minimum speed every one, two or three patterns respectively. Recovery keeps the motor running. |
 
 Adjust the motion and rhythm while playing. **Skip** moves to a different pattern. **Finisher** holds the selected maximum speed across the permitted range, respecting Custom endpoints. **Return to pattern** picks up where you left off. The timer keeps counting during the override. **Pause** clears the override and freezes the timer. **Stop** ends the run. Browsing another page leaves the current run alone.
 
-While idle, use **Profiles** to save, replace, load or delete settings on this PC. Loading a profile applies the current Ultra limits and never starts playback. PulseDeck remembers your controls across launches. It never restores an active run or finisher.
+While idle, use **Profiles** to save, replace, load or delete settings on this PC. Loading a profile applies the current Ultra limits and never starts playback. Profiles save the starting pattern, including the Random option. PulseDeck remembers your controls across launches. It never restores an active run or finisher.
 
 ## Manual Drive
 

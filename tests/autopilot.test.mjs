@@ -8,6 +8,7 @@ import {
   fitPilot,
   leaveOverride,
   newCourse,
+  openers,
   pattern,
   pilotCommand,
   pilotLibrary,
@@ -21,6 +22,16 @@ const p = fitPilot(undefined, defaults)
 const start = newCourse(23)
 test('Autopilot settings and libraries keep only preferences and clamp to new limits', () => {
   assert.equal(p.minutes, 0)
+  assert.equal(p.opening, 'Gradual build')
+  assert.equal(fitPilot({ opening: 'unrecognized' }, defaults).opening, p.opening)
+  const prefs = pilotLibrary({
+    current: { ...p, opening: 'Random' },
+    profiles: [{ name: 'Saved', settings: { ...p, opening: 'Pendulum' } }],
+    hidePreview: true,
+  })
+  assert.equal(prefs.current.opening, 'Random')
+  assert.equal(prefs.profiles[0].settings.opening, 'Pendulum')
+  assert.equal(prefs.hidePreview, true)
   assert.equal(p.max, defaults.speed)
   const saved = pilotLibrary({
     current: { ...p, intensity: 'fast', minutes: 90, override: true },
@@ -89,8 +100,65 @@ test('the next pattern is reproducible, Skip changes it and recovery follows its
         assert.ok(pilotView(settings, defaults, c, next.since).done)
         c = next
       }
-      assert.equal(seen.size, { Subtle: 2, Varied: 4, Bold: 6 }[variation])
+      assert.deepEqual([...seen].sort(), openers.slice(1).sort())
     }
+})
+test('openers preview exactly as played and stay selected across changes to the motion controls', () => {
+  const names = openers.slice(1)
+  assert.equal(names.length, 12)
+  for (const opening of names)
+    for (const variation of choices.variation) {
+      const options = { ...p, opening, variation }
+      const preview = pilotView(options, defaults, start, 0)
+      assert.equal(preview.block.name, opening)
+      assert.deepEqual(preview.target, preview.block.steps[0])
+      assert.equal(
+        pattern({ ...options, area: 'Base', transition: 'Mixed' }, defaults, start).name,
+        opening,
+      )
+      assert.equal(
+        pattern({ ...options, area: 'Head', intensity: 'High' }, defaults, start).name,
+        opening,
+      )
+      assert.deepEqual(
+        pilotView(options, defaults, { ...start, seconds: 0, applied: preview.target }, 0),
+        preview,
+      )
+    }
+})
+test('shuffled rounds use all twelve, mix families, and never repeat across boundaries', () => {
+  const pool = openers.slice(1)
+  const first = new Set()
+  const routes = new Set()
+  for (let seed = 0; seed < 48; seed++) {
+    const course = newCourse(seed)
+    const options = { ...p, opening: 'Random' }
+    const order = Array.from(
+      { length: pool.length * 4 },
+      (_, round) => pattern(options, defaults, { ...course, round }).name,
+    )
+    first.add(order[0])
+    assert.equal(pattern({ ...options, variation: 'Bold' }, defaults, course).name, order[0])
+    assert.ok(order.every((name, i) => !i || name !== order[i - 1]))
+    for (let i = 0; i < order.length; i += pool.length)
+      assert.equal(new Set(order.slice(i, i + pool.length)).size, pool.length)
+    routes.add(order.slice(1, 6).join('/'))
+  }
+  assert.equal(first.size, 12)
+  assert.ok(routes.size > 30)
+})
+test('added patterns have distinct contours with early or middle plateaus and a falling tail', () => {
+  const contours = new Set()
+  for (const opening of openers.slice(7)) {
+    const options = { ...p, opening, intensity: 'High', transition: 'Abrupt', area: 'Full' }
+    const { steps } = pattern(options, defaults, start)
+    const peak = steps.findIndex((s) => s.name === 'Plateau')
+    assert.ok(peak >= 0 && peak < steps.length - 1)
+    assert.equal(steps[peak].speed, p.max)
+    assert.ok(steps.at(-1).speed < steps[peak].speed)
+    contours.add(steps.map((s) => s.speed).join('/'))
+  }
+  assert.equal(contours.size, 6)
 })
 test('edge strength, intensity and transition style change distinct properties', () => {
   const play = (delta) => pattern({ ...p, recovery: 'Often', ...delta }, defaults, start).steps

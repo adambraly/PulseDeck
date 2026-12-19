@@ -1,17 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Limits, MotorDrive, Saved } from './engine.ts'
 import {
   advance,
   fitPilot,
   leaveOverride,
   newCourse,
+  openers,
+  pilotLibrary,
   pilotCommand,
   pilotView,
   sameTarget,
   type Flight,
+  type Opening,
   type PilotSettings,
   type PilotProfile,
 } from './autopilot.ts'
+
+function randomSeed() {
+  return crypto.getRandomValues(new Uint32Array(1))[0]
+}
 
 // The scheduler belongs to the playback owner, independent of which page is open.
 export function usePilot(
@@ -25,14 +32,18 @@ export function usePilot(
 ) {
   const [at, setAt] = useState(0)
   const [flight, setFlight] = useState<Flight | null>(null)
-  const [preview, setPreview] = useState(() =>
-    newCourse(crypto.getRandomValues(new Uint32Array(1))[0]),
-  )
-  const settings = fitPilot(data.autopilot?.current, limits)
-  const profiles = data.autopilot?.profiles ?? []
+  const [preview, setPreview] = useState(() => newCourse(randomSeed()))
+  const library = useMemo(() => pilotLibrary(data.autopilot), [data.autopilot])
+  const settings = useMemo(() => fitPilot(library?.current, limits), [library, limits])
+  const profiles = library?.profiles ?? []
+  const hidden = !!library?.hidePreview
   const active = running || paused
   const course = active && flight ? flight : preview
-  const view = pilotView(settings, limits, course, active ? at : 0)
+  const time = active ? at : 0
+  const view = useMemo(
+    () => pilotView(settings, limits, course, time),
+    [settings, limits, course, time],
+  )
   const end = settings.minutes * 60000
   const current = running && flight ? flight.applied : view.target
   const waiting = running && !sameTarget(current, view.target)
@@ -49,7 +60,23 @@ export function usePilot(
       },
       limits,
     )
-    patch({ autopilot: { current, profiles: saved } })
+    patch({ autopilot: { current, profiles: saved, hidePreview: hidden } })
+  }
+  function chooseOpening(opening: Opening) {
+    if (active || blocked) return
+    if (opening === 'Random') {
+      const seed = randomSeed()
+      const count = openers.length - 1
+      // Avoid showing the same result twice when the user asks to reshuffle.
+      const repeat =
+        settings.opening === 'Random' && openers[1 + (seed % count)] === view.block.name
+      setPreview(newCourse(repeat ? seed + 1 : seed))
+    }
+    change({ opening })
+  }
+  function togglePreview() {
+    // This preference is visual only. Keep it out of profiles and the resume key.
+    patch({ autopilot: { current: settings, profiles, hidePreview: !hidden } })
   }
   function prepare() {
     const time = paused ? at : 0
@@ -59,13 +86,15 @@ export function usePilot(
   }
   function started(initial: Flight) {
     setFlight(initial)
+    // Prepare a fresh draw for the next start even if this run hands off
+    // directly to another playback mode. The active flight keeps its seed.
+    if (!paused) setPreview(newCourse(randomSeed()))
     buttonKey.current = ''
   }
   function reset() {
     setFlight(null)
     setAt(0)
     buttonKey.current = ''
-    setPreview(newCourse(crypto.getRandomValues(new Uint32Array(1))[0]))
   }
   function freeze(time: number) {
     setAt(time)
@@ -113,6 +142,9 @@ export function usePilot(
   return {
     settings,
     change,
+    chooseOpening,
+    hidden,
+    togglePreview,
     profiles,
     running,
     paused,
@@ -120,7 +152,7 @@ export function usePilot(
     current,
     course,
     view,
-    at: active ? at : 0,
+    at: time,
     setAt,
     end,
     prepare,

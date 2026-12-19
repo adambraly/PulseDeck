@@ -1,5 +1,98 @@
 import { clamp, type Limits, type MotorDrive } from './engine.ts'
 
+// Each beat pairs a share of the selected pace with a duration in seconds.
+// "peak" uses Edge control's hold time wherever it falls in the pattern.
+type Beat = number | readonly [number, number] | 'peak'
+const patterns = [
+  { name: 'Gradual build', family: 'build', beats: [0.42, 0.64, 0.82, 'peak'] },
+  { name: 'Rolling wave', family: 'wave', beats: [0.6, 0.91, 0.56, 0.84, 'peak'] },
+  { name: 'Double peak', family: 'pulse', beats: [0.8, 0.46, 0.94, 0.58, 'peak'] },
+  { name: 'Staircase', family: 'build', beats: [0.35, 0.51, 0.67, 0.83, 'peak'] },
+  { name: 'Slow drift', family: 'wave', beats: [0.72, 0.6, 0.48, 0.69, 'peak'] },
+  { name: 'Quick shift', family: 'pulse', beats: [0.93, 0.38, 0.88, 0.53, 'peak'] },
+  {
+    name: 'Swell and fade',
+    family: 'wave',
+    beats: [[0.22, 5], 0.5, 0.77, 'peak', 0.73, 0.45, [0.22, 6]],
+  },
+  {
+    name: 'Descending steps',
+    family: 'fall',
+    beats: [[0.76, 3], 'peak', 0.81, 0.62, 0.44, [0.26, 5]],
+  },
+  {
+    name: 'Heartbeat',
+    family: 'pulse',
+    beats: [
+      [0.27, 4],
+      [0.84, 2],
+      [0.4, 2],
+      [0.96, 2],
+      [0.26, 6],
+      [0.85, 2],
+      [0.43, 2],
+      'peak',
+      [0.28, 4],
+    ],
+  },
+  {
+    name: 'Fading echoes',
+    family: 'fall',
+    beats: [[0.59, 3], 'peak', [0.24, 3], [0.81, 3], [0.23, 3], [0.63, 3], [0.22, 3], [0.45, 3]],
+  },
+  {
+    name: 'Pendulum',
+    family: 'wave',
+    beats: [[0.31, 5], [0.77, 5], [0.32, 5], 'peak', [0.31, 5], [0.78, 5], [0.29, 5]],
+  },
+  {
+    name: 'Surge and settle',
+    family: 'fall',
+    beats: [[0.32, 5], [0.49, 3], 'peak', [0.34, 3], [0.58, 7], [0.52, 6]],
+  },
+] as const satisfies readonly { name: string; family: string; beats: readonly Beat[] }[]
+type Pattern = (typeof patterns)[number]
+export type Opening = Pattern['name'] | 'Random'
+export const openers: readonly Opening[] = ['Random', ...patterns.map((p) => p.name)]
+
+function randomStream(seed: number) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+}
+
+// Shuffle without replacement, preferring a different movement family.
+// Derive each set from the run seed so refreshing the graph never rerolls it.
+function sequence(opening: Opening, seed: number, cycle: number) {
+  const random = randomStream(seed ^ Math.imul(cycle + 1, 0x85ebca6b))
+  const pool = [...patterns]
+  const order: Pattern[] = []
+  if (cycle === 0) {
+    const index =
+      opening === 'Random' ? seed % patterns.length : patterns.findIndex((p) => p.name === opening)
+    order.push(pool.splice(Math.max(0, index), 1)[0])
+  }
+  while (pool.length) {
+    const prev = order.at(-1)
+    const contrast = pool.filter((p) => p.family !== prev?.family)
+    const available = contrast.length ? contrast : pool
+    const choice = available[Math.floor(random() * available.length)]
+    order.push(choice)
+    pool.splice(pool.indexOf(choice), 1)
+  }
+  return order
+}
+function patternFor(opening: Opening, c: Course) {
+  const cycle = Math.floor(c.round / patterns.length)
+  const slot = c.round % patterns.length
+  const order = sequence(opening, c.seed, cycle)
+  // Only swap the first two, so the previous set's last item is always stable.
+  if (cycle && slot < 2 && order[0] === sequence(opening, c.seed, cycle - 1).at(-1))
+    return order[1 - slot]
+  return order[slot]
+}
+
 export const choices = {
   intensity: ['Warm-up', 'Low', 'Medium', 'High'],
   area: ['Dynamic', 'Full', 'Head', 'Base', 'Custom'],
@@ -11,9 +104,13 @@ export const choices = {
 
 export type PilotSettings = {
   [K in keyof typeof choices]: (typeof choices)[K][number]
-} & { min: number; max: number; low: number; high: number; minutes: number }
+} & { opening: Opening; min: number; max: number; low: number; high: number; minutes: number }
 export type PilotProfile = { name: string; settings: PilotSettings }
-export type PilotLibrary = { current: PilotSettings; profiles: PilotProfile[] }
+export type PilotLibrary = {
+  current: PilotSettings
+  profiles: PilotProfile[]
+  hidePreview?: boolean
+}
 
 const full: Pick<Limits, 'speed' | 'low' | 'high' | 'minutes'> = {
   speed: 100,
@@ -37,6 +134,7 @@ export function fitPilot(input: Partial<PilotSettings> | undefined, limits = ful
   const max = num(v.max, limits.speed, 1, limits.speed)
   const low = num(v.low, limits.low, limits.low, limits.high - 10)
   return {
+    opening: v.opening && openers.includes(v.opening) ? v.opening : 'Gradual build',
     intensity: option('intensity', 'Medium'),
     area: option('area', 'Dynamic'),
     edge: option('edge', 'Moderate'),
@@ -63,7 +161,7 @@ export function pilotLibrary(value?: PilotLibrary): PilotLibrary | undefined {
       profiles.push({ name, settings: fitPilot(item.settings) })
       if (profiles.length === 40) break
     }
-  return { current: fitPilot(value.current), profiles }
+  return { current: fitPilot(value.current), profiles, hidePreview: value.hidePreview === true }
 }
 export type Course = { seed: number; round: number; since: number; overrideAt?: number }
 export type Target = Pick<MotorDrive, 'speed' | 'low' | 'high'>
@@ -115,26 +213,9 @@ export function pattern(
   c: Course,
   bridge = true,
 ): { name: string; steps: PilotStep[]; ms: number } {
-  let seed = (c.seed ^ Math.imul(c.round + 1, 0x9e3779b9)) >>> 0
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
+  const random = randomStream(c.seed ^ Math.imul(c.round + 1, 0x9e3779b9))
   const v = { Subtle: 0.09, Varied: 0.24, Bold: 0.43 }[p.variation]
-  const shapes = [
-    { name: 'Gradual build', values: [0.42, 0.64, 0.82] },
-    { name: 'Rolling wave', values: [0.6, 0.91, 0.56, 0.84] },
-    { name: 'Double peak', values: [0.8, 0.46, 0.94, 0.58] },
-    { name: 'Staircase', values: [0.35, 0.51, 0.67, 0.83] },
-    { name: 'Slow drift', values: [0.72, 0.6, 0.48, 0.69] },
-    { name: 'Quick shift', values: [0.93, 0.38, 0.88, 0.53] },
-  ]
-  const count = p.variation === 'Subtle' ? 2 : p.variation === 'Varied' ? 4 : 6
-  // Start each set with a build. Rotate the remaining shapes together so
-  // even a skip at the boundary of two sets always changes the pattern.
-  const slot = c.round % count
-  const offset = (c.seed + Math.floor(c.round / count)) >>> 0
-  const shape = shapes[slot === 0 ? 0 : 1 + ((slot - 1 + offset) % (count - 1))]
+  const shape = patternFor(p.opening, c)
   const smooth = p.transition === 'Smooth' || (p.transition === 'Mixed' && random() < 0.5)
   const [peak, rest] = edgeTimes[p.edge]
   const recover = (c.round + 1) % every[p.recovery] === 0
@@ -143,6 +224,7 @@ export function pattern(
   const steps: PilotStep[] = []
   const areas = ['Full', 'Head', 'Base'] as const
   const first = Math.floor(random() * areas.length)
+  const direction = random() < 0.5 ? 1 : 2
   let last: Target | undefined =
     bridge && smooth && c.round > 0
       ? pattern(p, limits, { ...c, round: c.round - 1 }, false).steps.at(-1)
@@ -150,7 +232,9 @@ export function pattern(
   function add(name: string, amount: number, seconds: number, i: number) {
     const area =
       p.area === 'Dynamic'
-        ? areas[(first + Math.floor(i / (v < 0.1 ? 3 : v < 0.3 ? 2 : 1))) % areas.length]
+        ? areas[
+            (first + direction * Math.floor(i / (v < 0.1 ? 3 : v < 0.3 ? 2 : 1))) % areas.length
+          ]
         : p.area
     const target = {
       ...region(area, p, limits),
@@ -169,9 +253,17 @@ export function pattern(
     steps.push({ ...target, name, ms: Math.max(2, Math.round(seconds * tempo)) * 1000 })
     last = target
   }
-  shape.values.forEach((a, i) => add('Movement', a + (random() - 0.5) * v, 4, i))
-  add('Plateau', 1, peak, shape.values.length)
-  if (recover) add('Recovery', 0, rest, shape.values.length + 1)
+  const beats: readonly Beat[] = shape.beats
+  beats.forEach((beat, i) => {
+    if (beat === 'peak') return add('Plateau', 1, peak, i)
+    const [level, hold] = typeof beat === 'number' ? [beat, 4] : beat
+    // Vary the duration of individual beats as well as their speed, preserving
+    // the contrast between short pulses and long holds.
+    const amount = level + (random() - 0.5) * v * 0.65
+    const seconds = hold * (1 + (random() - 0.5) * v)
+    add('Movement', amount, seconds, i)
+  })
+  if (recover) add('Recovery', 0, rest, beats.length)
   return { name: shape.name, steps, ms: steps.reduce((n, s) => n + s.ms, 0) }
 }
 export function pilotView(p: PilotSettings, limits: Limits, c: Course, at: number) {

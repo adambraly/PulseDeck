@@ -134,7 +134,10 @@ export function Dashboard({ d }: { d: Deck }) {
     auto = d.now === 'autopilot',
     session = !media && !drive && !auto
   const { current, settings } = d.pilot
-  const pilotText = current.speed + '% speed · ' + current.low + '–' + current.high + '% travel'
+  const pilotText =
+    d.pilot.hidden && !d.pilot.view.override
+      ? settings.min + '–' + settings.max + '% speed · ' + settings.area + ' travel'
+      : current.speed + '% speed · ' + current.low + '–' + current.high + '% travel'
   const clip = d.playlist.item
   const theme = auto ? 2 : drive ? 3 : media ? 1 : plan.theme
   const elapsed = d.now ? d.nowAt : at

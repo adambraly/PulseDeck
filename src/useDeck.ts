@@ -977,7 +977,9 @@ export function useDeck() {
     now === 'autopilot'
       ? pilot.view.override
         ? 'Finisher'
-        : pilot.view.block.name
+        : pilot.hidden
+          ? 'Autopilot'
+          : pilot.view.block.name
       : now === 'drive'
         ? 'Manual Drive'
         : now === 'media'

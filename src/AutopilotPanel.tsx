@@ -3,6 +3,10 @@ import {
   Activity,
   ArrowRight,
   Bookmark,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Shuffle,
   Flame,
   Gauge,
   Orbit,
@@ -15,7 +19,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { choices, every, fitPilot, region } from './autopilot.ts'
+import { choices, every, fitPilot, region, openers, type Opening } from './autopilot.ts'
 import { clock, clamp } from './engine.ts'
 import type { Deck } from './useDeck.ts'
 import { Dual, Modal, Range, Switch } from './ui.tsx'
@@ -81,7 +85,7 @@ function Profiles({ d, close }: { d: Deck; close: () => void }) {
               >
                 <strong className="truncate">{item.name}</strong>
                 <small>
-                  {p.intensity} · {p.area} · {p.min}–{p.max}% speed ·{' '}
+                  {p.opening} · {p.intensity} · {p.area} · {p.min}–{p.max}% speed ·{' '}
                   {p.minutes ? p.minutes + ' min' : 'Continuous'}
                 </small>
               </button>
@@ -130,11 +134,25 @@ function PatternChart({ d }: { d: Deck }) {
   const steps = override ? [{ ...target, name: 'Finisher', ms: length }] : block.steps
   let ms = 0
   const line: string[] = []
+  const bands: React.ReactNode[] = []
   const ticks = steps.map((s, i) => {
     const left = (ms / length) * 100
     if (left >= 100) return null
     ms += s.ms
     const right = Math.min(100, (ms / length) * 100)
+    bands.push(
+      <rect
+        key={i}
+        x={left}
+        width={right - left}
+        y={100 - s.high}
+        height={s.high - s.low}
+        fill="#82c6fb70"
+        stroke="#93d4ff"
+        strokeWidth="0.8"
+        vectorEffect="non-scaling-stroke"
+      />,
+    )
     const y = 94 - (s.speed / ceiling) * 85
     line.push((i ? 'L' : 'M') + left + ' ' + y, 'L' + right + ' ' + y)
     return (
@@ -157,26 +175,49 @@ function PatternChart({ d }: { d: Deck }) {
   })
   const offset = clamp((elapsed / length) * 100, 0, 100)
   return (
-    <div className="ap-chart" aria-label="Planned speed for the current pattern" role="img">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
-        <defs>
-          <linearGradient id="ap-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop stopColor="#ff8163" stopOpacity=".38" />
-            <stop offset="1" stopColor="#ff5868" stopOpacity=".03" />
-          </linearGradient>
-        </defs>
-        {ticks}
-        <path d={line.join(' ') + ' V100 H0 Z'} fill="url(#ap-fill)" />
-        <path
-          d={line.join(' ')}
-          vectorEffect="non-scaling-stroke"
-          fill="none"
-          stroke="#ff866f"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-      </svg>
-      {active && !override && <i style={{ left: offset + '%' }} />}
+    <div
+      className="ap-plot"
+      role="img"
+      aria-label={'Planned speed and travel for ' + (override ? 'Finisher' : block.name)}
+    >
+      <div className="ap-axis">
+        <b>Speed</b>
+        <small>0–{ceiling}%</small>
+      </div>
+      <div className="ap-chart">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          <defs>
+            <linearGradient id="ap-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop stopColor="#ff8163" stopOpacity=".38" />
+              <stop offset="1" stopColor="#ff5868" stopOpacity=".03" />
+            </linearGradient>
+          </defs>
+          {ticks}
+          <path d={line.join(' ') + ' V100 H0 Z'} fill="url(#ap-fill)" />
+          <path
+            d={line.join(' ')}
+            vectorEffect="non-scaling-stroke"
+            fill="none"
+            stroke="#ff866f"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+      <div className="ap-axis">
+        <b>Travel</b>
+        <small>0–100%</small>
+      </div>
+      <div className="ap-chart ap-bands">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+          {bands}
+        </svg>
+      </div>
+      {active && !override && (
+        <div className="ap-cursor" aria-hidden>
+          <i style={{ left: offset + '%' }} />
+        </div>
+      )}
     </div>
   )
 }
@@ -194,6 +235,9 @@ export function Autopilot({ d }: { d: Deck }) {
   const left = final ? end - at : remaining
   const startText = paused ? 'Resume' : d.device ? 'Start Autopilot' : 'Start simulation'
   const speedRange = p.min + '–' + p.max + '%'
+  const masked = a.hidden && !override
+  const random = p.opening === 'Random'
+  const shownDuration = end ? Math.min(block.ms, end - at + view.elapsed) : block.ms
   function options<K extends keyof typeof choices>(key: K, title: string, hint: string) {
     return (
       <div className="ap-option">
@@ -218,61 +262,126 @@ export function Autopilot({ d }: { d: Deck }) {
     <div className="stack autopilot">
       <section className="panel ap-console">
         <div className="ap-summary">
-          <div>
+          <div className="ap-pattern">
             <div className="eyebrow">
               <Orbit size={16} />
-              {paused ? 'Paused' : running ? (d.device ? 'Live' : 'Simulating') : 'Preview'} · AI
-              Ultra
+              {active
+                ? (paused ? 'Paused' : d.device ? 'Live' : 'Simulating') + ' · AI Ultra'
+                : 'Starting pattern'}
             </div>
-            <h2>{override ? 'Finisher' : block.name}</h2>
-            <small>
-              {override
-                ? 'Manual override'
-                : (active ? 'Pattern ' + (course.round + 1) + ' · ' : '') + step.name}
-              {a.waiting ? ' · Updating…' : ''}
-            </small>
+            {active ? (
+              <h2>{override ? 'Finisher' : masked ? 'Autopilot' : block.name}</h2>
+            ) : (
+              <div className="ap-select">
+                <label>
+                  <select
+                    aria-label="Starting pattern"
+                    value={p.opening}
+                    disabled={locked}
+                    onChange={(e) => a.chooseOpening(e.currentTarget.value as Opening)}
+                  >
+                    {openers.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={18} />
+                </label>
+                {random && (
+                  <button
+                    className="secondary"
+                    disabled={locked}
+                    aria-label="Pick another random pattern"
+                    title="Pick another random pattern"
+                    onClick={() => a.chooseOpening('Random')}
+                  >
+                    <Shuffle />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="ap-stat">
-            <small>{active ? 'Speed' : 'Start speed'}</small>
-            <strong>{current.speed}%</strong>
+            <small>{masked ? 'Speed range' : active ? 'Speed' : 'Start speed'}</small>
+            <strong>{masked ? speedRange : current.speed + '%'}</strong>
           </div>
           <div className="ap-stat">
-            <small>Travel</small>
+            <small>{masked ? 'Travel limits' : 'Travel'}</small>
             <strong>
-              {current.low}–{current.high}%
+              {masked ? range.low : current.low}–{masked ? range.high : current.high}%
             </strong>
           </div>
           <div className="ap-stat">
             <small>{end ? 'Time left' : 'Elapsed'}</small>
             <strong>{clock(end ? Math.max(0, end - at) : at)}</strong>
           </div>
+          <button className="secondary ap-visibility" onClick={a.togglePreview}>
+            {a.hidden ? (
+              <>
+                <Eye />
+                Show preview
+              </>
+            ) : (
+              <>
+                <EyeOff />
+                Hide preview
+              </>
+            )}
+          </button>
         </div>
-        <PatternChart d={d} />
-        <div className="apart ap-next">
+        <div className="ap-explain">
           <small>
-            <ArrowRight size={14} />
             {override
-              ? 'Return or pause to clear the override'
-              : (final
-                  ? 'Timer ends'
-                  : 'Next · ' +
-                    nextName +
-                    ' · ' +
-                    next.speed +
-                    '% speed · ' +
-                    next.low +
-                    '–' +
-                    next.high +
-                    '% travel') +
-                ' in ' +
-                Math.max(0, Math.ceil(left / 1000)) +
-                's'}
+              ? 'Manual override · Return or pause to clear it.'
+              : active
+                ? (masked
+                    ? 'Patterns change automatically.'
+                    : 'Pattern ' +
+                      (course.round + 1) +
+                      ' · ' +
+                      step.name +
+                      ' · Patterns change automatically') +
+                  (!masked && a.waiting ? ' · Updating…' : '')
+                : 'Your selection starts the session. Autopilot changes patterns automatically.'}
           </small>
-          <small className="ap-key">
-            <span>Plateau</span>
-            <span>Recovery</span>Planned speed · 0–{p.max}%
-          </small>
+          {!a.hidden && !override && (
+            <small className="ap-length">
+              {!active && random ? block.name + ' · ' : ''}
+              {clock(shownDuration)} {active ? 'pattern' : 'preview'}
+            </small>
+          )}
         </div>
+        {!a.hidden && (
+          <>
+            <PatternChart d={d} />
+            <div className="apart ap-next">
+              <small>
+                <ArrowRight size={14} />
+                {override
+                  ? 'Return or pause to clear the override'
+                  : (final
+                      ? 'Timer ends'
+                      : 'Next · ' +
+                        nextName +
+                        ' · ' +
+                        next.speed +
+                        '% speed · ' +
+                        next.low +
+                        '–' +
+                        next.high +
+                        '% travel') +
+                    ' in ' +
+                    Math.max(0, Math.ceil(left / 1000)) +
+                    's'}
+              </small>
+              <small className="ap-key">
+                <span>Plateau</span>
+                <span>Recovery</span>
+              </small>
+            </div>
+          </>
+        )}
         <div className="row ap-transport">
           <button
             className="primary"
@@ -445,10 +554,10 @@ export function Autopilot({ d }: { d: Deck }) {
             'variation',
             'Variability',
             p.variation === 'Subtle'
-              ? 'Small speed changes and familiar patterns.'
+              ? 'Small changes in pace and longer stays in each region.'
               : p.variation === 'Bold'
                 ? 'Larger contrasts and more frequent travel changes.'
-                : 'A mix of gradual builds, peaks and waves.',
+                : 'Vary the pace and timing within each pattern.',
           )}
           {options(
             'transition',

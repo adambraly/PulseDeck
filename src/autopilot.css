@@ -9,9 +9,9 @@
 }
 .ap-summary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
   align-items: center;
-  gap: clamp(20px, 4vw, 66px);
+  gap: clamp(16px, 3.15vw, 56px);
 }
 .ap-summary .eyebrow {
   display: flex;
@@ -19,10 +19,108 @@
   align-items: center;
   color: #ff927c;
 }
-.ap-summary h2 {
-  font-size: 27px;
-  margin: 3px 0 1px;
+.ap-pattern {
+  min-width: 0;
 }
+.ap-summary h2 {
+  font-size: clamp(20px, 2vw, 26px);
+  min-height: 42px;
+  margin-top: 5px;
+}
+.ap-select,
+.ap-explain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ap-select {
+  margin-top: 6px;
+}
+.ap-select label {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  width: min(100%, 280px);
+}
+.ap-select select {
+  width: 100%;
+  height: 42px;
+  appearance: none;
+  padding: 0 35px 0 13px;
+  background: #131319;
+  color: var(--text);
+  font: 720 18px Manrope;
+  letter-spacing: -0.025em;
+  border-color: #ffffff32;
+}
+.ap-select option {
+  font: normal 14px Inter;
+}
+.ap-select label svg {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  color: var(--accent);
+  pointer-events: none;
+}
+.ap-select select:hover {
+  border-color: var(--accent);
+}
+.ap-select button {
+  padding: 0;
+  width: 42px;
+}
+.ap-explain {
+  margin-top: 10px;
+  justify-content: space-between;
+}
+.ap-explain small {
+  color: #bcbac6;
+  font-size: 12px;
+}
+.ap-length {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ap-explain .ap-length {
+  color: #ffac9b;
+}
+.ap-visibility {
+  min-width: 140px;
+}
+.ap-plot {
+  display: grid;
+  position: relative;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  margin: 14px 0 10px;
+}
+.ap-axis {
+  display: grid;
+  gap: 1px;
+  align-content: center;
+}
+.ap-axis b {
+  font-size: 12px;
+  color: #ff9983;
+}
+.ap-axis small {
+  font-size: 11px;
+}
+.ap-axis:nth-child(3) b {
+  color: #9ed5fc;
+}
+.ap-chart.ap-bands {
+  height: 32px;
+}
+.ap-cursor {
+  position: absolute;
+  inset: 0 0 0 82px;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .ap-stat {
   display: grid;
   gap: 5px;
@@ -33,13 +131,12 @@
   letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
-.ap-stat:last-child {
+.ap-stat:last-of-type {
   min-width: 75px;
 }
 .ap-chart {
   position: relative;
-  height: clamp(58px, 8vh, 90px);
-  margin: 17px 0 8px;
+  height: clamp(50px, 6.1vh, 75px);
   background:
     repeating-linear-gradient(to right, #ffffff07 0 1px, transparent 1px 5%),
     repeating-linear-gradient(to bottom, #ffffff08 0 1px, transparent 1px 25%), #0c0e1485;
@@ -51,7 +148,7 @@
   width: 100%;
   height: 100%;
 }
-.ap-chart i {
+.ap-cursor i {
   position: absolute;
   inset: 0 auto 0 0;
   background: white;
@@ -89,8 +186,31 @@
   background: #60c7b6;
 }
 @media (max-width: 1200px) {
-  .ap-key span {
-    display: none;
+  .ap-visibility {
+    min-width: 118px;
+    padding: 0 9px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .ap-select select {
+    font-size: 15px;
+    padding-left: 10px;
+  }
+  .ap-select button {
+    width: 34px;
+  }
+  .ap-stat:last-of-type {
+    min-width: 56px;
+  }
+  .ap-summary .eyebrow {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+  .ap-select {
+    gap: 6px;
+  }
+  .ap-explain small {
+    font-size: 11.5px;
   }
 }
 .ap-transport {
@@ -209,7 +329,7 @@
     padding: 17px;
   }
   .ap-summary {
-    gap: 25px;
+    gap: 18px;
   }
   .ap-transport .primary {
     min-width: 135px;
@@ -231,8 +351,25 @@
   .ap-transport {
     gap: 6px;
   }
-  .ap-next small:last-child {
-    display: none;
+  .ap-summary {
+    gap: 13px;
+  }
+  .ap-pattern .ap-select select {
+    height: 38px;
+  }
+  .ap-summary .ap-stat strong {
+    font-size: 16px;
+  }
+  .ap-explain .ap-length {
+    white-space: normal;
+    text-align: right;
+  }
+  .ap-summary .ap-visibility {
+    min-width: 105px;
+    font-size: 11.5px;
+  }
+  .ap-next small {
+    font-size: 11px;
   }
 }
 @media (max-height: 890px) {
@@ -247,8 +384,7 @@
     gap: 14px;
   }
   .ap-chart {
-    height: 54px;
-    margin: 12px 0 6px;
+    height: 49px;
   }
   .ap-transport {
     margin-top: 12px;
