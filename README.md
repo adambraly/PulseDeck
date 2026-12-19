@@ -1,10 +1,10 @@
 # PulseDeck
 
-**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **Paired Mode** combines AI Ultra and VacuGlide 2 for Manual Drive, Session Studio and video playback with independent Glide controls. You can simulate both tracks before connecting.
+**PulseDeck** is a Windows desktop app for **Autoblow AI Ultra, VacuGlide 2, and VacuPump**. Build a timed session, play a local video with a matching script, or adjust a device in real time. **[Autopilot](#autopilot)** varies speed and travel on a single AI Ultra. **Paired Mode** combines AI Ultra and VacuGlide 2 for Manual Drive, Session Studio and video playback with independent Glide controls. You can simulate both tracks before connecting.
 
 Try any device or the pair in simulation without a token. Videos stay on your computer. Live control requires internet access and uses Autoblow’s cloud API for device commands and script uploads.
 
-[Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source) · [License](#license)
+[Getting started](#getting-started) · [Screenshots](#screenshots) · [Device compatibility](#device-compatibility) · [Paired Mode](#paired-mode) · [Autopilot](#autopilot) · [Generator](#generator-and-starter-sessions) · [Media Center](#media-center) · [Connecting hardware](#connecting-hardware) · [Building from source](#building-from-source) · [License](#license)
 
 ## Safety disclaimer
 
@@ -58,7 +58,7 @@ These examples use simulation and a silent test video. Select an image to see it
 
 | Model | Manual Drive | Sessions and media | Official guides |
 | --- | --- | --- | --- |
-| **Autoblow AI Ultra** | Motor speed and travel range | Position scripts and live seeking | [Wi-Fi setup](https://autoblowme.com/autoblow-ultra/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) |
+| **Autoblow AI Ultra** | Motor speed, travel range and [Autopilot](#autopilot) | Position scripts and live seeking | [Wi-Fi setup](https://autoblowme.com/autoblow-ultra/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-autoblow/) |
 | **VacuGlide 2** | Motor speed, [stroke buttons and valve automation](#vacuglide-2-controls) | Speed scripts and live seeking. The device does not offer absolute positioning. | [Wi-Fi setup](https://autoblowme.com/vacuglide-2/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacuglide/) |
 | **VacuPump** | Vacuum target, release and optional timer | Pressure projects require sync-capable firmware. Pause before seeking. | [Wi-Fi setup](https://autoblowme.com/vacupump/online-setup) · [API](https://developers.autoblow.com/reference/http-api-v1-vacupump/) · [Emergency release](https://autoblowme.com/vacupump/emergency-release) |
 
@@ -70,7 +70,7 @@ Open the device menu beside **Stop** to see which devices have saved tokens, whi
 
 Dashboard shows elapsed time, the active controls and a summary of both devices when paired. You can browse without interrupting playback. For single-device runs, switching playback modes checks the new selection and waits for any required confirmation and a verified stop. Canceling leaves the current run alone.
 
-Use **Session controls** to set standalone playback and Manual Drive limits. Media Center has separate motion settings. **Stop** acts on the current run even when you are viewing another screen. `Esc` exits fullscreen without interrupting video. It stops Manual Drive and Session Studio runs.
+Use **Session controls** to set standalone playback, Autopilot and Manual Drive limits. Media Center has separate motion settings. **Stop** acts on the current run even when you are viewing another screen. `Esc` exits fullscreen without interrupting video. It stops Manual Drive, Autopilot and Session Studio runs.
 
 ## Paired Mode
 
@@ -156,6 +156,27 @@ With AI Ultra and VacuGlide 2 paired, load a video and a matching Ultra script. 
 
 Use `F`, the expand button or a double-click on the video to enter or leave fullscreen. `Esc` exits fullscreen. It leaves the video, its position and device playback alone in either view, even while browsing other screens. To end playback, choose **Stop** or **Stop both**. Audio starts unmuted at 60%. The volume carries across clips until the app closes. Media Center plays local files in supported codecs and does not accept livestream URLs.
 
+## Autopilot
+
+Select **Autoblow AI Ultra** on its own, then open **Autopilot** between Manual Drive and Session Studio. Try **Start simulation** to see the pattern change without moving a device. **Start Autopilot** runs it on a connected Ultra. Set a **Run timer** before starting if you want a time limit. With the timer off, the patterns continue until you pause or stop.
+
+[![Autopilot simulation showing target speed, travel, the next change and rhythm controls](docs/screenshots/autopilot.png)](docs/screenshots/autopilot.png)
+
+PulseDeck creates its own timed patterns locally and sends speed and travel changes through the [Ultra oscillator API](https://developers.autoblow.com/reference/http-api-v1-autoblow/). Live playback needs the Ultra button feed, a working network and PulseDeck running. It uses no AI service or script uploads. The graph shows planned speed. The Ultra reports settings but does not measure the user’s response.
+
+| Control | What it changes |
+| --- | --- |
+| **Intensity** | Warm-up, Low, Medium and High set the usual pace within your minimum and maximum speeds. The Ultra limits in Settings still apply. |
+| **Stroke area** | Dynamic moves between regions. Full uses the allowed range. Head uses the higher half of that range and Base the lower half. Custom lets you set the exact endpoints. |
+| **Edge control** | Gentle shortens the plateau and lengthens the slowdown. Intense reverses that balance. Moderate makes the two intervals similar. |
+| **Variability** | Subtle uses two patterns with small changes, Varied uses four, and Bold uses six with greater contrasts. |
+| **Transitions** | Smooth adds intermediate targets. Abrupt switches directly. Mixed varies the approach between patterns. |
+| **Recovery frequency** | Often, Regular and Occasional slow to the minimum speed every one, two or three patterns respectively. Recovery keeps the motor running. |
+
+Adjust the motion and rhythm while playing. **Skip** moves to a different pattern. **Finisher** holds the selected maximum speed across the permitted range, respecting Custom endpoints. **Return to pattern** picks up where you left off. The timer keeps counting during the override. **Pause** clears the override and freezes the timer. **Stop** ends the run. Browsing another page leaves the current run alone.
+
+While idle, use **Profiles** to save, replace, load or delete settings on this PC. Loading a profile applies the current Ultra limits and never starts playback. PulseDeck remembers your controls across launches. It never restores an active run or finisher.
+
 ## Manual Drive
 
 Choose **Start simulation** or confirm a live start once. Adjustments apply automatically during the run. Rapid changes are combined so the latest setting takes priority. The run continues while you browse.
@@ -190,18 +211,18 @@ To request a release, choose **Release & stop**, set the target to zero or press
 | --- | --- |
 | `Space` | Play or pause when a control does not have keyboard focus. |
 | `F` | Toggle video fullscreen. |
-| `Esc` | Exit fullscreen without stopping Media Center. Stop a Session Studio or Manual Drive run. |
+| `Esc` | Exit fullscreen without stopping Media Center. Stop a Session Studio, Autopilot or Manual Drive run. |
 | `Ctrl + Shift + Space` | Request a global stop while connected. Check Settings for shortcut availability. |
 
 ### What does Confirm live playback mean?
 
 **Settings → Playback & privacy → Confirm every live start** defaults to off. The first connection notice explains Autoblow’s storage period. You can review that notice in Settings. The first live start after connecting still requires confirmation. You can pause, resume, seek and play another session within the approved limits without repeating it. Approvals stay in memory and end at disconnect, a lost connection, a device fault, or PC lock or sleep.
 
-PulseDeck asks before expanding the approved speed, travel, vacuum or time limits. Paired Mode, an untimed manual run and original or custom media playback have separate approvals. A different valve schedule or a new manual automation preset or direction needs review. Canceling an automation change leaves the motor running with automation off. Enable **Confirm every live start** to request confirmation on every start and resume. Emergency stops never require confirmation.
+PulseDeck asks before expanding the approved speed, travel, vacuum or time limits. Timed and continuous Autopilot, Paired Mode, untimed Manual Drive and original or custom media playback have separate approvals. A different valve schedule or a new manual automation preset or direction needs review. Canceling an automation change leaves the motor running with automation off. Enable **Confirm every live start** to request confirmation on every start and resume. Emergency stops never require confirmation.
 
-**AI Ultra pause button in single-device mode** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. **Stop** clears the resume point. `Esc` preserves it for video. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
+**AI Ultra pause button in single-device mode** — With the button feed online, press Pause to pause the active Studio session or paired video. Once the pause is confirmed, press again to resume from that point. PulseDeck checks that the same script is still loaded. If the project, video, device state or settings have changed, review playback in the app. **Stop** clears the resume point. `Esc` preserves it for video. In Autopilot, Pause suspends the pattern and clears the finisher. Press again after the stop is confirmed to resume an unchanged pattern. In Manual Drive the button ends the run. In Paired Mode it stops both devices and a second press cannot restart them.
 
-Scripted playback uses Autoblow’s cloud service even when the PC and device share a Wi-Fi network. PulseDeck uploads the control script with looping disabled. When the device still has the same script paused and its identifier matches, PulseDeck can reuse that upload. **The nine-day storage period applies to the copy at Autoblow.** Local videos stay on the PC, and saved PulseDeck projects have no nine-day expiration. Manual Drive sends control commands without uploading a session script.
+Scripted playback uses Autoblow’s cloud service even when the PC and device share a Wi-Fi network. PulseDeck uploads the control script with looping disabled. When the device still has the same script paused and its identifier matches, PulseDeck can reuse that upload. **The nine-day storage period applies to the copy at Autoblow.** Local videos stay on the PC, and saved PulseDeck projects have no nine-day expiration. Manual Drive and Autopilot send control commands without uploading a session script.
 
 The Ultra reports script time. The preview estimates position from the script. On VacuGlide 2, the limited playback mode turns very slow movements below the [motor’s operating threshold](https://developers.autoblow.com/guides/mcp/) into stationary intervals.
 
@@ -308,7 +329,7 @@ To update an older speed-only phase session, select VacuGlide 2, open the sessio
 ## Personal data
 
 - **On your PC** — PulseDeck keeps settings, sessions and optional history in `pulse.sqlite` under the Windows application data folder. The app does not upload local videos or run analytics.
-- **Private mode** — Clears and disables local playback history. Video sessions and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
+- **Private mode** — Clears and disables local playback history. Video sessions, Autopilot and manual runs are excluded from history. Saved projects, favorites, preferences, exports, MCP drafts and records held by the manufacturer remain separate.
 - **Device tokens** — Choose **Remember token** to keep an encrypted copy for the next connection. PulseDeck uses Electron’s `safeStorage` with Windows user encryption. **Forget token** removes the local copy. It does not revoke the token at Autoblow. Keep tokens out of prompts, project files, issues and screenshots.
 - **Automatic Network Check** — Off by default. When enabled, the helper makes public TCP connections during live paired sessions. Its reports rotate with the last five timing logs, including in private mode. Disabling timing logs also disables automatic checks. Separately launched 5, 10 or 15 minute checks remain until you remove them.
 - **Paired timing logs** — Off by default. When enabled, these local files include the time of each live paired run, response times, valve activity, and stop reasons. They are separate from playback history, including in private mode. Turn logging off to stop creating files. Delete existing logs from the timing folder.
@@ -345,7 +366,7 @@ Use the .NET 10 SDK to package the Windows app with Network Check. The helper re
 | `npm run package` | Typecheck, test and assemble the app and Network Check in `release/PulseDeck`. |
 | `node tests/smoke.cjs --packaged` | Exercise the packaged executable. |
 
-Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Place a silent 30-second WebM at `test-output/paired.webm` to include paired player and fullscreen controls in this test. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
+Use `node tests/smoke.cjs --packaged --paired` to exercise Paired Mode in a temporary profile with simulated devices. Place a silent 30-second WebM at `test-output/paired.webm` to include paired player and fullscreen controls in this test. Add `--network` to test automatic reports with real network checks and the same simulated devices. Other checks include `--autopilot` for single-Ultra controls, `--live` for simulated confirmations and Ultra buttons, `--tokens` for saved credentials, `--words` for interpretation, `--guide` for prompt help, `--timeline` for Studio and `--sweep` for the single-device screens.
 
 To include the video playback checks, create a three-second silent test clip with FFmpeg before running the interface tests.
 

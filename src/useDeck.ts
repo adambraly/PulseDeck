@@ -1,3 +1,4 @@
+import { usePilot } from './usePilot.ts'
 import { usePairProject } from './usePairProject.ts'
 import type { Stroke, Automation, PulseSetting } from './glide.ts'
 import { compatible } from './profiles.ts'
@@ -18,6 +19,7 @@ import {
   check,
   type Saved,
   type Drive,
+  type MotorDrive,
   validateDrive,
   type Plan,
   type Model,
@@ -41,7 +43,7 @@ declare global {
         original?: boolean,
         buttonResume?: boolean,
       ) => Promise<Device>
-      drive: (settings: Drive, limits?: Limits) => Promise<Device>
+      drive: (settings: Drive, limits?: Limits, buttonResume?: boolean) => Promise<Device>
       automation: (setting: PulseSetting) => Promise<boolean>
       stroke: (side: Stroke | null, pulse?: Automation) => Promise<void>
       strokeHeld: () => void
@@ -65,6 +67,7 @@ export const pages = [
   'Library',
   'Settings',
   'Manual Drive',
+  'Autopilot',
 ]
 const blank: Saved = {
   limits: defaults,
@@ -86,7 +89,7 @@ export function exportFile(name: string, data: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
-type Mode = 'session' | 'media' | 'drive'
+type Mode = 'session' | 'media' | 'drive' | 'autopilot'
 export function useDeck() {
   const [page, navigate] = useState(0),
     [data, setData] = useState<Saved>(blank),
@@ -178,6 +181,7 @@ export function useDeck() {
       !pair.engaged &&
       !playing &&
       !drivePlaying &&
+      owner !== 'autopilot' &&
       !(pump && mediaPlaying) &&
       !busy &&
       !warning
@@ -273,6 +277,16 @@ export function useDeck() {
     }
   }, [clip, mediaPump, track, mediaLimits, mediaModel, mediaEnd, original, manualOnly])
   const locked = playing || busy || !!warning || pair.engaged
+  const pilotAvailable = model === 'ultra' && !pair.engaged
+  const pilot = usePilot(
+    data,
+    limits,
+    patch,
+    owner === 'autopilot',
+    paused === 'autopilot',
+    busy || !!warning || !pilotAvailable,
+    editPilot,
+  )
   const otherPairMode = pair.engaged && (pair.playing || pair.studioBusy || pairedProject.playing)
   const mediaBusy =
     busy ||
@@ -298,6 +312,7 @@ export function useDeck() {
   }
   function setTime(mode: Mode, t: number) {
     if (mode === u.owner) u.time = t
+    if (mode === 'autopilot') pilot.setAt(t)
     if (mode === 'drive') setDriveAt(t)
     if (mode === 'media') playlist.setTime(t)
     if (mode === 'session') setSessionAt(t)
@@ -319,6 +334,10 @@ export function useDeck() {
     u.elapsed = 0
   }
   function clear() {
+    if (paused === 'autopilot') {
+      pilot.reset()
+      setPaused(null)
+    }
     record()
     setSessionAt(0)
     setPaused((p) => (p === 'session' ? null : p))
@@ -328,7 +347,11 @@ export function useDeck() {
     const old = u.owner
     if (!old) return
     bookmark.current = null
-    if (!reset && u.live && model === 'ultra' && old !== 'drive') {
+    if (old === 'autopilot') {
+      if (reset) pilot.reset()
+      else pilot.freeze(u.base + performance.now() - u.stamp)
+    }
+    if (!reset && u.live && model === 'ultra' && (old === 'session' || old === 'media')) {
       const movie = old === 'media'
       const source = movie ? track : plan
       const time = movie
@@ -388,11 +411,13 @@ export function useDeck() {
     if (u.queued) return false
     const ticket = ++u.epoch
     const old = u.owner
-    const needsStop = u.live && (u.busy || !!warning || !!old || !!bookmark.current)
+    const needsStop =
+      u.live && (u.busy || !!warning || !!old || !!bookmark.current || paused === 'autopilot')
     if (reset) bookmark.current = null
     if (old) release(reset)
     else if (reset) {
       const target = paused ?? (inMedia ? 'media' : page === 6 ? 'drive' : 'session')
+      if (target === 'autopilot') pilot.reset()
       if (target === 'drive') setPumpTarget(0)
       if (target === 'session') clear()
       else setTime(target, 0)
@@ -403,7 +428,7 @@ export function useDeck() {
       u.stop = true
       mark(true)
       try {
-        const stopped = await api.stop(!reset && !!bookmark.current)
+        const stopped = await api.stop(!reset && (!!bookmark.current || old === 'autopilot'))
         if (stopped && u.live) observe(stopped)
         setWarning('')
       } catch (e) {
@@ -417,6 +442,61 @@ export function useDeck() {
       }
     } else mark(false)
     return ticket === u.epoch
+  }
+  async function startPilot(buttonResume = false) {
+    if (!pilotAvailable || u.busy || u.owner === 'autopilot' || u.updating || u.seeking || warning)
+      return
+    const { command, time, initial } = pilot.prepare()
+    if (pilot.end && time >= pilot.end) return stop()
+    if (
+      buttonResume &&
+      (!pilot.buttonReady ||
+        !pilot.paused ||
+        dialog ||
+        u.owner ||
+        document.querySelector('dialog[open]'))
+    )
+      return
+    const ticket = ++u.epoch
+    mark(true)
+    try {
+      validateDrive(command, limits, model)
+      if (u.live) {
+        const d = await api.drive(command, limits, buttonResume)
+        if (ticket !== u.epoch) return
+        observe(d)
+      }
+      begin('autopilot', time)
+      pilot.started(initial)
+    } catch (e) {
+      if (ticket === u.epoch) fail(e)
+    } finally {
+      if (ticket === u.epoch) mark(false)
+    }
+  }
+  async function editPilot(command: MotorDrive) {
+    if (!pilotAvailable || u.owner !== 'autopilot' || u.busy || u.updating || warning) return false
+    const ticket = u.epoch
+    u.updating = true
+    setUpdating(true)
+    try {
+      validateDrive(command, limits, model)
+      if (u.live) {
+        const status = await api.drive(command)
+        if (ticket !== u.epoch || u.owner !== 'autopilot') return false
+        observe(status)
+      }
+      return true
+    } catch (e) {
+      if (ticket === u.epoch && u.owner === 'autopilot') {
+        await stop()
+        fail(e)
+      }
+      return false
+    } finally {
+      u.updating = false
+      setUpdating(false)
+    }
   }
   async function drive(settings: Drive, update = false) {
     if (pair.engaged) return note('Return to one device in Settings before starting playback.')
@@ -454,11 +534,15 @@ export function useDeck() {
     if (pausing) {
       // Stop the local clock immediately. The controller independently stops
       // the motor, verifies the device and then clears busy via its notice.
-      if (u.owner === 'media' || u.owner === 'session') {
+      if (u.owner === 'media' || u.owner === 'session' || u.owner === 'autopilot') {
         ++u.epoch
         release(false)
         mark(true)
       }
+      return
+    }
+    if (paused === 'autopilot') {
+      void startPilot(true)
       return
     }
     const saved = bookmark.current
@@ -643,6 +727,8 @@ export function useDeck() {
       return
     }
     if (u.owner) return stop(u.owner === 'drive')
+    if (page === 7) return pilot.paused ? startPilot() : note('Select Start in Autopilot.')
+    if (page === 0 && pilot.paused) return startPilot()
     if (page === 6) return note('Select Start in Manual Drive.')
     return play(inMedia ? 'media' : 'session')
   }
@@ -809,11 +895,11 @@ export function useDeck() {
         return
       }
       if (type === 'handoff') {
-        action.current.release()
+        action.current.release(u.owner === 'autopilot')
         return
       }
       if (type === 'stopped' || type === 'warning') {
-        action.current.release()
+        action.current.release(u.owner === 'autopilot')
         if (!u.stop) {
           ++u.epoch
           mark(false)
@@ -855,28 +941,54 @@ export function useDeck() {
       if (u.owner !== owner || u.seeking) return
       const video = media.current
       const end =
-        owner === 'drive'
-          ? applied?.seconds
-            ? applied.seconds * 1000
-            : Infinity
-          : owner === 'media'
-            ? mediaEnd
-            : sessionEnd
+        owner === 'autopilot'
+          ? pilot.end || Infinity
+          : owner === 'drive'
+            ? applied?.seconds
+              ? applied.seconds * 1000
+              : Infinity
+            : owner === 'media'
+              ? mediaEnd
+              : sessionEnd
       const elapsed =
         owner === 'media' && video ? video.currentTime * 1000 : u.base + performance.now() - u.stamp
       setTime(owner, Math.min(end, elapsed))
       if (elapsed >= end || (owner === 'media' && video?.ended)) void action.current.stop()
     }, 70)
     return () => clearInterval(tick)
-  }, [owner, applied?.seconds, mediaEnd, sessionEnd])
-  const nowAt = now === 'media' ? playlist.at : now === 'drive' ? driveAt : sessionAt
+  }, [owner, applied?.seconds, mediaEnd, sessionEnd, pilot.end])
+  const nowAt =
+    now === 'autopilot'
+      ? pilot.at
+      : now === 'media'
+        ? playlist.at
+        : now === 'drive'
+          ? driveAt
+          : sessionAt
   const nowEnd =
-    now === 'media' ? mediaEnd : now === 'drive' ? (applied?.seconds ?? 0) * 1000 : sessionEnd
+    now === 'autopilot'
+      ? pilot.end
+      : now === 'media'
+        ? mediaEnd
+        : now === 'drive'
+          ? (applied?.seconds ?? 0) * 1000
+          : sessionEnd
   const nowTitle =
-    now === 'drive' ? 'Manual Drive' : now === 'media' ? (clip?.name ?? 'Media Center') : plan.title
-  const nowPage = now === 'drive' ? 6 : now === 'media' ? 3 : 1
+    now === 'autopilot'
+      ? pilot.view.override
+        ? 'Finisher'
+        : pilot.view.block.name
+      : now === 'drive'
+        ? 'Manual Drive'
+        : now === 'media'
+          ? (clip?.name ?? 'Media Center')
+          : plan.title
+  const nowPage = now === 'autopilot' ? 7 : now === 'drive' ? 6 : now === 'media' ? 3 : 1
   return {
     page,
+    pilot,
+    startPilot,
+    pilotAvailable,
     go,
     pairSetup,
     canOpenPair,

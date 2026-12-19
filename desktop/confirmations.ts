@@ -45,7 +45,18 @@ export function boundsFor(model: Model, limits: Limits, start: Start) {
   const preset =
     drive && 'automation' in drive && drive.automation ? presetKey(drive.automation) : ''
   check(!preset || model === 'glide', 'Vacuum automation requires VacuGlide 2.')
-  const mode = drive?.seconds === 0 ? 'untimed' : original ? 'original' : media ? 'media' : 'timed'
+  const mode =
+    drive && 'autopilot' in drive && drive.autopilot
+      ? drive.seconds
+        ? 'autopilot'
+        : 'continuous'
+      : drive?.seconds === 0
+        ? 'untimed'
+        : original
+          ? 'original'
+          : media
+            ? 'media'
+            : 'timed'
   return {
     model,
     mode,
@@ -72,7 +83,7 @@ export function limitText(b: Bounds) {
     output +
     (b.seconds
       ? ' · Up to ' + (b.seconds % 60 === 0 ? b.seconds / 60 + ' min' : b.seconds + ' s')
-      : b.mode === 'untimed'
+      : b.mode === 'untimed' || b.mode === 'continuous'
         ? ' · Timer off'
         : ' · Video duration')
   )

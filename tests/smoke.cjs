@@ -787,7 +787,7 @@ async function mockUltra() {
       firmwareVersion: '1.11',
       firmwareStatus: 'UP_TO_DATE',
     }
-    globalThis.probe = { calls: [], allow: false, dialogs: [] }
+    globalThis.probe = { calls: [], targets: [], allow: false, dialogs: [] }
     dialog.showMessageBox = async (_, details) => {
       globalThis.probe.dialogs.push(details.detail)
       return { response: globalThis.probe.allow ? 1 : 0 }
@@ -826,6 +826,7 @@ async function mockUltra() {
       }
       if (endpoint === 'oscillate') {
         const { speed, minY, maxY } = JSON.parse(options.body)
+        globalThis.probe.targets.push({ speed, minY, maxY })
         Object.assign(state, {
           operationalMode: 'OSCILLATOR_PLAYING',
           oscillatorLowPoint: minY,
@@ -833,10 +834,202 @@ async function mockUltra() {
           oscillatorTargetSpeed: speed,
         })
       }
-      if (endpoint === 'stop') state.operationalMode = 'SYNC_SCRIPT_PAUSED'
+      if (endpoint === 'stop')
+        state.operationalMode = url.includes('/oscillate/')
+          ? 'OSCILLATOR_PAUSED'
+          : 'SYNC_SCRIPT_PAUSED'
       return Response.json(state)
     }
   })
+}
+async function autopilotChecks() {
+  const page = win.locator('.autopilot')
+  const btn = (name) => page.getByRole('button', { name, exact: true })
+  const open = () =>
+    win.locator('aside').getByRole('button', { name: 'Autopilot', exact: true }).click()
+  const press = async (name) => btn(name).click()
+  const slider = (name) => page.getByRole('slider', { name, exact: true })
+  const stop = () => win.locator('header .stop').click()
+  const timer = page.getByRole('switch', { name: 'Run timer' })
+  const fits = async () =>
+    assert.ok(
+      await win.evaluate(() =>
+        ['main', 'aside', '.autopilot', '.ap-options', '.ap-transport'].every((q) =>
+          Array.from(document.querySelectorAll(q)).every((n) => n.scrollWidth <= n.clientWidth + 1),
+        ),
+      ),
+    )
+  await open()
+  await btn('Start simulation').waitFor()
+  assert.equal(await timer.getAttribute('aria-checked'), 'false')
+  await fits()
+  await snap('autopilot')
+  await press('High')
+  await press('Bold')
+  await press('Often')
+  await press('Mixed')
+  await press('Intense')
+  await press('Custom')
+  await slider('Travel minimum').fill('28')
+  await slider('Travel maximum').fill('64')
+  await slider('Maximum speed').fill('34')
+  await slider('Minimum speed').fill('17')
+  await timer.click()
+  await slider('Duration').fill('6')
+  await size(945, 690)
+  await fits()
+  await snap('autopilot-small')
+  await press('Profiles')
+  await win.getByLabel('Profile name').fill('Custom flow')
+  await click('Save profile')
+  await press('Reset')
+  await win.waitForTimeout(250)
+  await win.reload()
+  await open()
+  await press('Profiles · 1')
+  await click('Load Custom flow')
+  assert.equal(await slider('Maximum speed').inputValue(), '34')
+  assert.equal(await slider('Duration').inputValue(), '6')
+  assert.equal(await btn('Custom').getAttribute('aria-pressed'), 'true')
+  await size(1360, 910)
+  await press('Start simulation')
+  await btn('Pause').waitFor()
+  assert.ok(await timer.isDisabled())
+  await press('Skip')
+  await page.getByText(/Pattern 2/).waitFor()
+  await press('Finisher · 34%')
+  await btn('Return to pattern').waitFor()
+  await press('Pause')
+  await btn('Resume').waitFor()
+  assert.equal(await btn('Return to pattern').count(), 0)
+  await press('Resume')
+  await btn('Pause').waitFor()
+  // Move the simulator clock forward without waiting six real minutes.
+  await win.evaluate(() => {
+    const now = performance.now.bind(performance)
+    performance.now = () => now() + 361000
+  })
+  await btn('Start simulation').waitFor()
+  await win.evaluate(() => {
+    delete performance.now
+  })
+  await press('Start simulation')
+  await btn('Pause').waitFor()
+  await click('Dashboard')
+  await win
+    .locator('.hero')
+    .getByText(/Autopilot/)
+    .first()
+    .waitFor()
+  await snap('autopilot-dashboard')
+  await click('Open Autopilot')
+  await btn('Pause').waitFor()
+  await win.keyboard.press('Escape')
+  await btn('Start simulation').waitFor()
+  await press('Profiles · 1')
+  await click('Delete Custom flow')
+  await click('Delete')
+  await click('Close')
+  await press('Reset')
+  await press('Often')
+  if (await win.locator('.toast').isVisible()) await win.locator('.toast').click()
+  await press('Start simulation')
+  await btn('Pause').waitFor()
+  await press('Skip')
+  await page.getByText(/Pattern 2/).waitFor()
+  await win.locator('main').evaluate((m) => (m.scrollTop = 0))
+  await win.waitForTimeout(1250)
+  await snap('autopilot-running')
+  await stop()
+  await btn('Start simulation').waitFor()
+  await press('Reset')
+  await click('Settings')
+  await click('VacuGlide 2')
+  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
+  await click('VacuPump')
+  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
+  await click('Autoblow AI Ultra')
+  await click('Pair two devices')
+  await click('Try in simulation')
+  await win.locator('.pair-transport').waitFor()
+  assert.equal(await win.locator('aside').getByText('Autopilot').count(), 0)
+  await click('Settings')
+  await click('Back to one device')
+  console.log(
+    'PASS: Ultra-only Autopilot, saved profiles, constraints, responsive layout, simulation, skip, override and pause',
+  )
+  await mockUltra()
+  const probe = () => app.evaluate(() => globalThis.probe)
+  const allow = (v) =>
+    app.evaluate((_, v) => {
+      globalThis.probe.allow = v
+    }, v)
+  const physical = () => app.evaluate(() => globalThis.pressUltra())
+  await win.getByLabel('Device token').fill('test-no-real-token')
+  await click('Connect')
+  await win.getByRole('button', { name: 'Disconnect', exact: true }).waitFor()
+  await open()
+  await press('Start Autopilot')
+  await win.getByText('Start cancelled.', { exact: true }).waitFor()
+  assert.equal((await probe()).targets.length, 0)
+  await allow(true)
+  await press('Start Autopilot')
+  await btn('Pause').waitFor()
+  assert.equal((await probe()).targets.length, 1)
+  await win.waitForFunction(
+    () => document.querySelector('.ap-summary').innerText.includes('Transition'),
+    undefined,
+    { timeout: 7200 },
+  )
+  await win.waitForTimeout(380)
+  assert.equal((await probe()).targets.length, 2)
+  await press('Head')
+  await slider('Maximum speed').fill('32')
+  await win.waitForTimeout(390)
+  assert.equal((await probe()).targets.at(-1).minY, 50)
+  await press('Finisher · 32%')
+  await win.waitForTimeout(200)
+  assert.deepEqual((await probe()).targets.at(-1), { speed: 32, minY: 15, maxY: 85 })
+  await press('Return to pattern')
+  await win.waitForTimeout(280)
+  assert.equal((await probe()).targets.at(-1).minY, 50)
+  await physical()
+  await btn('Resume').waitFor()
+  const count = (await probe()).targets.length
+  await win.waitForTimeout(490)
+  assert.equal((await probe()).targets.length, count)
+  await physical()
+  await btn('Pause').waitFor()
+  assert.equal((await probe()).targets.length, count + 1)
+  await press('Pause')
+  await btn('Resume').waitFor()
+  await press('Resume')
+  await btn('Pause').waitFor()
+  await click('Manual Drive')
+  assert.ok(await win.locator('.now-chip').isVisible())
+  await allow(false)
+  await click('Start device')
+  await win.getByText('Start cancelled.', { exact: true }).waitFor()
+  assert.ok(await win.locator('.now-chip').isVisible())
+  await allow(true)
+  await click('Start device')
+  await win.getByRole('button', { name: 'End run' }).waitFor()
+  await open()
+  await btn('Start Autopilot').waitFor()
+  assert.equal(await page.locator('.ap-stat strong').last().innerText(), '00:00')
+  await press('Start Autopilot')
+  await btn('Pause').waitFor()
+  await slider('Maximum speed').fill('19')
+  await stop()
+  await btn('Start Autopilot').waitFor()
+  const writes = (await probe()).targets.length
+  await win.waitForTimeout(390)
+  assert.equal((await probe()).targets.length, writes)
+  assert.ok(!(await probe()).calls.some((x) => x.includes('upload')))
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS: mock Ultra start, automatic steps, live edits, finisher, physical and on-screen pause/resume, handoff, cancellation and priority stop',
+  )
 }
 async function liveChecks() {
   const status = async () =>
@@ -1800,6 +1993,7 @@ async function run() {
   console.log('Initial render', await win.title())
   if (process.argv.includes('--pair-previews')) return previewChecks()
   if (process.argv.includes('--paired')) return pairChecks()
+  if (process.argv.includes('--autopilot')) return autopilotChecks()
   if (process.argv.includes('--live')) return liveChecks()
   if (process.argv.includes('--quick')) return
   if (process.argv.includes('--tokens')) return tokenScreen()

@@ -69,6 +69,7 @@ export type Device = {
   hotkey: boolean
 }
 export type Saved = {
+  autopilot?: import('./autopilot.ts').PilotLibrary
   pairedProjects?: import('./pairProject.ts').PairProject[]
   pairRatings?: import('./paired.ts').PairRating[]
   plans: Plan[]
@@ -780,6 +781,7 @@ export function generate(
   }
 }
 export type MotorDrive = {
+  autopilot?: true
   speed: number
   low: number
   high: number
@@ -789,6 +791,12 @@ export type MotorDrive = {
 export type Drive = MotorDrive | { targetInHg: number; seconds: number }
 export function validateDrive(d: Drive, limits: Limits, model: Model) {
   checkLimits(limits)
+  const pilot = 'autopilot' in d
+  if (pilot)
+    check(
+      d.autopilot === true && model === 'ultra' && !('targetInHg' in d) && !d.automation,
+      'Autopilot requires an AI Ultra.',
+    )
   if ('targetInHg' in d) {
     check(model === 'pump', 'Pressure control requires VacuPump.')
     const target = fromInches(d.targetInHg)
@@ -804,5 +812,5 @@ export function validateDrive(d: Drive, limits: Limits, model: Model) {
       int(d.high, d.low + 10, limits.high, 'Travel maximum')
     }
   }
-  int(d.seconds, 0, Math.min(300, limits.minutes * 60), 'Run timer')
+  int(d.seconds, 0, pilot ? limits.minutes * 60 : Math.min(300, limits.minutes * 60), 'Run timer')
 }

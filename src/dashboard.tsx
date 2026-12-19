@@ -3,6 +3,9 @@ import {
   ArrowRight,
   ArrowUpRight,
   Gauge,
+  Orbit,
+  Play,
+  Pause,
   Clapperboard,
   SlidersVertical,
   Square,
@@ -125,12 +128,15 @@ function Status({ d }: { d: Deck }) {
 }
 export function Dashboard({ d }: { d: Deck }) {
   const { plan, playing, at, go, device, limits, adjust } = d
-  const locked = d.locked || d.drivePlaying || (d.pump && d.mediaPlaying)
+  const locked = d.locked || d.pilot.running || d.drivePlaying || (d.pump && d.mediaPlaying)
   const drive = d.now === 'drive',
     media = d.now === 'media',
-    session = !media && !drive
+    auto = d.now === 'autopilot',
+    session = !media && !drive && !auto
+  const { current, settings } = d.pilot
+  const pilotText = current.speed + '% speed · ' + current.low + '–' + current.high + '% travel'
   const clip = d.playlist.item
-  const theme = drive ? 3 : media ? 1 : plan.theme
+  const theme = auto ? 2 : drive ? 3 : media ? 1 : plan.theme
   const elapsed = d.now ? d.nowAt : at
   const total = d.now ? d.nowEnd : duration(plan)
   const title = d.now ? d.nowTitle : plan.title
@@ -150,7 +156,13 @@ export function Dashboard({ d }: { d: Deck }) {
   const paired = clip?.link?.plan
   const mediaText = paired && !d.mediaPrepared.issue ? planLabel(paired, d.model) : profile.media
   const state = d.owner ? (d.device ? 'Live' : 'Playing') : d.now ? 'Paused' : 'Ready'
-  const mode = drive ? 'Manual Drive' : media ? 'Media Center' : 'Session studio'
+  const mode = auto
+    ? 'Autopilot'
+    : drive
+      ? 'Manual Drive'
+      : media
+        ? 'Media Center'
+        : 'Session studio'
   const cards = [
     {
       page: 1,
@@ -178,6 +190,18 @@ export function Dashboard({ d }: { d: Deck }) {
         : models[d.model],
       color: '#50dac4',
     },
+    ...(d.pilotAvailable
+      ? [
+          {
+            page: 7,
+            name: 'Autopilot',
+            icon: Orbit,
+            detail: auto ? title : settings.intensity + ' · ' + settings.area,
+            info: auto ? pilotText : 'Automatic patterns',
+            color: '#77bcff',
+          },
+        ]
+      : []),
     {
       page: 3,
       name: 'Media Center',
@@ -218,14 +242,32 @@ export function Dashboard({ d }: { d: Deck }) {
         ) : (
           <div className="stats">
             <Radio />
-            {drive ? manualText : mediaText}
+            {auto ? pilotText : drive ? manualText : mediaText}
             <i />
             <Timer />
-            {drive && !total ? 'No timer' : clock(total)}
+            {(drive || auto) && !total ? 'No timer' : clock(total)}
           </div>
         )}
         <div className="row hero-buttons">
-          {drive ? (
+          {auto ? (
+            <button
+              className="primary"
+              disabled={d.busy || !!d.warning}
+              onClick={() => void (d.pilot.running ? d.stop(false) : d.startPilot())}
+            >
+              {d.pilot.running ? (
+                <>
+                  <Pause />
+                  Pause
+                </>
+              ) : (
+                <>
+                  <Play />
+                  Resume Autopilot
+                </>
+              )}
+            </button>
+          ) : drive ? (
             <button className="primary" onClick={() => void d.stop()}>
               <Square size={14} fill="currentColor" />
               {d.pump ? 'Release & stop' : 'End run'}
@@ -235,7 +277,13 @@ export function Dashboard({ d }: { d: Deck }) {
           )}
           <button className="secondary" onClick={() => go(session ? 1 : d.nowPage)}>
             {session ? <Edit3 /> : <ArrowUpRight />}
-            {drive ? 'Open controls' : media ? 'Open player' : 'Edit session'}
+            {auto
+              ? 'Open Autopilot'
+              : drive
+                ? 'Open controls'
+                : media
+                  ? 'Open player'
+                  : 'Edit session'}
           </button>
         </div>
         {session ? (
@@ -255,7 +303,7 @@ export function Dashboard({ d }: { d: Deck }) {
           </div>
         )}
       </section>
-      <div className="mode-cards">
+      <div className={'mode-cards' + (d.pilotAvailable ? ' with-pilot' : '')}>
         {cards.map((c) => (
           <button
             key={c.page}

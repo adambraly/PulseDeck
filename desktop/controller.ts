@@ -72,7 +72,20 @@ export class Controller {
   }
   private currentKey = ''
   private script = ''
+  private pilotPaused = false
   private buttonPaused = false
+  get canResumePilot() {
+    return (
+      this.pilotPaused &&
+      this.buttonPaused &&
+      this.device.mode === 'OSCILLATOR_PAUSED' &&
+      this.device.events &&
+      !this.active &&
+      !this.loading &&
+      !this.stopping &&
+      !this.uncertain
+    )
+  }
   private lastPause = -Infinity
   private pauseRevision = 0
   get canResumeFromButton() {
@@ -101,6 +114,7 @@ export class Controller {
   groupStop?: (reason: string) => Promise<void>
   timing?: TimingSession
   private manual?: {
+    autopilot?: boolean
     limits: Limits
     seconds: number
     targetKpa?: number
@@ -433,7 +447,15 @@ export class Controller {
       void this.groupStop('Stopped by device button.').catch(() => {})
       return
     }
-    if (stop || this.model !== 'ultra' || this.manual || this.loading) {
+    // A delayed edit can be paused once the first target was confirmed.
+    // An interrupted initial start still has to be cancelled outright.
+    const pilotEdit = this.manual?.autopilot && this.manual.targetSpeed !== undefined
+    if (
+      stop ||
+      this.model !== 'ultra' ||
+      (this.manual && !this.manual.autopilot) ||
+      (this.loading && !pilotEdit)
+    ) {
       this.buttonPaused = false
       ++this.pauseRevision
       if (this.active || this.loading) void this.stop('Stopped by device button.').catch(() => {})
@@ -446,7 +468,7 @@ export class Controller {
       this.lastPause = now
       this.notify('button-pausing', this.device)
       void this.stop('Paused by device button.', false, true).catch(() => {})
-    } else if (this.canResumeFromButton && now - this.lastPause >= 350) {
+    } else if ((this.canResumeFromButton || this.canResumePilot) && now - this.lastPause >= 350) {
       this.lastPause = now
       this.notify('button-resume', this.device)
     }
@@ -516,9 +538,11 @@ export class Controller {
       this.read(s)
       if (
         this.buttonPaused &&
-        (s.operationalMode !== 'SYNC_SCRIPT_PAUSED' ||
-          s.syncScriptToken !== this.script ||
-          s.syncScriptLoop)
+        (this.pilotPaused
+          ? s.operationalMode !== 'OSCILLATOR_PAUSED'
+          : s.operationalMode !== 'SYNC_SCRIPT_PAUSED' ||
+            s.syncScriptToken !== this.script ||
+            s.syncScriptLoop)
       )
         this.buttonPaused = false
       if (
@@ -538,7 +562,7 @@ export class Controller {
         this.active &&
         (this.manual
           ? s.operationalMode !== this.manualMode() ||
-            (this.groupStop &&
+            ((this.groupStop || this.manual.autopilot) &&
               this.model === 'ultra' &&
               (s.oscillatorTargetSpeed !== this.manual.targetSpeed ||
                 s.oscillatorLowPoint !== this.manual.low ||
@@ -807,6 +831,9 @@ export class Controller {
     else check(!this.active, 'Stop playback first.')
     const bounds = limits ?? this.manual!.limits
     validateDrive(settings, bounds, this.model)
+    const autopilot = 'autopilot' in settings && settings.autopilot === true
+    if (update) check(autopilot === !!this.manual?.autopilot, 'Drive mode changed.')
+    if (autopilot) check(!this.groupStop && this.device.events, 'Ultra button stream unavailable.')
     const ticket = ++this.ticket
     const current = () => check(ticket === this.ticket, 'Manual command cancelled.')
     this.loading = true
@@ -838,10 +865,21 @@ export class Controller {
           state.targetSpeed === this.manual?.targetSpeed,
           'Motor speed changed outside PulseDeck.',
         )
+      if (autopilot) {
+        check(this.device.events, 'Ultra button stream unavailable.')
+        if (update)
+          check(
+            this.manual &&
+              state.oscillatorTargetSpeed === this.manual.targetSpeed &&
+              state.oscillatorLowPoint === this.manual.low &&
+              state.oscillatorHighPoint === this.manual.high,
+            'Ultra settings changed outside Autopilot.',
+          )
+      }
       const { seconds } = settings
       if (!update) {
         this.mediaEnd = 0
-        this.manual = { limits: { ...bounds }, seconds }
+        this.manual = { limits: { ...bounds }, seconds, autopilot }
         this.active = true
         this.deadline = seconds ? performance.now() + seconds * 1000 : Infinity
         if (seconds) this.schedule(seconds * 1000, 0)
@@ -1139,6 +1177,12 @@ export class Controller {
     if (this.groupStop && !fromPair) return this.groupStop(reason)
     this.buttonPaused = false
     const revision = ++this.pauseRevision
+    const pilotPause =
+      pause &&
+      this.active &&
+      !!this.manual?.autopilot &&
+      this.manual.targetSpeed !== undefined &&
+      !this.uncertain
     const allowResume =
       pause &&
       this.model === 'ultra' &&
@@ -1180,14 +1224,20 @@ export class Controller {
           )
         }
         check(this.idle(s.operationalMode), 'Motion stop unconfirmed.')
-        this.buttonPaused =
-          allowResume &&
+        this.pilotPaused =
+          pilotPause &&
           revision === this.pauseRevision &&
           this.device.events &&
-          s.operationalMode === 'SYNC_SCRIPT_PAUSED' &&
-          !!this.script &&
-          s.syncScriptToken === this.script &&
-          !s.syncScriptLoop
+          s.operationalMode === 'OSCILLATOR_PAUSED'
+        this.buttonPaused =
+          this.pilotPaused ||
+          (allowResume &&
+            revision === this.pauseRevision &&
+            this.device.events &&
+            s.operationalMode === 'SYNC_SCRIPT_PAUSED' &&
+            !!this.script &&
+            s.syncScriptToken === this.script &&
+            !s.syncScriptLoop)
       }
       this.manual = undefined
       this.sequence = undefined

@@ -17,6 +17,7 @@ import { checkLength, compilePlayback } from '../src/sync.ts'
 import { pulseLabel, type Stroke, type Automation } from '../src/glide.ts'
 import { hasValves } from '../src/profiles.ts'
 import { strokeName, ruleLabel } from '../src/glide.ts'
+import { pilotLibrary } from '../src/autopilot.ts'
 import { Controller } from './controller.ts'
 import { compilePair, type PairProject } from '../src/pairProject.ts'
 import { PairController } from './pair.ts'
@@ -287,6 +288,7 @@ async function init() {
   handle('save', (data: Saved) => {
     const copy: Saved = {
       plans: data.plans,
+      autopilot: pilotLibrary(data.autopilot),
       pairedProjects: data.pairedProjects,
       pairRatings: data.pairRatings?.map(savedRating),
       favorites: data.favorites,
@@ -839,10 +841,17 @@ async function init() {
       check(confirmations.permitsPulse({ side, level }), 'Confirm this automation setting first.')
     return c.stroke(side, level)
   })
-  handle('drive', async (drive: Drive, limits?: Limits) => {
+  handle('drive', async (drive: Drive, limits?: Limits, buttonResume = false) => {
     const c = controller
     if (!c || linking || confirming || closing || Date.now() - lastBeat > 5000)
       throw Error('Device unavailable.')
+    const pilot = 'autopilot' in drive && drive.autopilot
+    if (pilot)
+      check(
+        c.model === 'ultra' && !pair && c.device.events,
+        'Autopilot needs the Ultra button connection. Reconnect before starting.',
+      )
+    if (buttonResume) check(pilot && limits && c.canResumePilot, 'Autopilot is no longer paused.')
     if (!limits) return snapshot(await c.drive(drive))
     validateDrive(drive, limits, c.model)
     const ticket = ++epoch
@@ -859,8 +868,9 @@ async function init() {
       if (confirmations.needs(scope)) {
         const r = await dialog.showMessageBox(win, {
           type: 'warning',
-          title: 'Confirm Manual Drive',
-          message: 'Start ' + models[c.model] + ' at ' + setting + '?',
+          title: pilot ? 'Confirm Autopilot' : 'Confirm Manual Drive',
+          message:
+            (pilot ? 'Start Autopilot on ' : 'Start ') + models[c.model] + ' at ' + setting + '?',
           detail:
             limitText(scope) +
             '\n' +
@@ -879,7 +889,10 @@ async function init() {
                 ? 'Vacuum automation · ' +
                   automation +
                   '. Speed changes and stroke controls apply live. Pressure is not measured. A connection failure can leave the motor running or a valve open. Keep the physical power control accessible and test without body contact first.'
-                : 'Slider changes apply automatically during this run. A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.'),
+                : (pilot
+                    ? 'Autopilot changes speed and travel automatically. The finisher uses your selected maximum. '
+                    : 'Slider changes apply automatically during this run. ') +
+                  'A network or app failure can leave the motor running. Keep the physical power control in reach and test without body contact first.'),
           buttons: ['Cancel', 'Start device'],
           defaultId: 0,
           cancelId: 0,
@@ -891,6 +904,7 @@ async function init() {
         ticket === epoch && controller === c && Date.now() - lastBeat < 5000,
         'Start cancelled.',
       )
+      if (buttonResume) check(c.canResumePilot, 'Autopilot is no longer paused.')
       await takeOver(c, ticket)
       const started = await c.drive(drive, limits)
       if (ticket === epoch && controller === c && c.active) confirmations.started(scope)

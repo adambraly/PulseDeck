@@ -1,0 +1,205 @@
+import { clamp, type Limits, type MotorDrive } from './engine.ts'
+
+export const choices = {
+  intensity: ['Warm-up', 'Low', 'Medium', 'High'],
+  area: ['Dynamic', 'Full', 'Head', 'Base', 'Custom'],
+  edge: ['Gentle', 'Moderate', 'Intense'],
+  variation: ['Subtle', 'Varied', 'Bold'],
+  transition: ['Smooth', 'Mixed', 'Abrupt'],
+  recovery: ['Often', 'Regular', 'Occasional'],
+} as const
+
+export type PilotSettings = {
+  [K in keyof typeof choices]: (typeof choices)[K][number]
+} & { min: number; max: number; low: number; high: number; minutes: number }
+export type PilotProfile = { name: string; settings: PilotSettings }
+export type PilotLibrary = { current: PilotSettings; profiles: PilotProfile[] }
+
+const full: Pick<Limits, 'speed' | 'low' | 'high' | 'minutes'> = {
+  speed: 100,
+  low: 0,
+  high: 100,
+  minutes: 120,
+}
+export function fitPilot(input: Partial<PilotSettings> | undefined, limits = full): PilotSettings {
+  const v = input ?? {}
+  function option<K extends keyof typeof choices>(
+    key: K,
+    fallback: PilotSettings[K],
+  ): PilotSettings[K] {
+    const value = v[key]
+    return typeof value === 'string' && (choices[key] as readonly string[]).includes(value)
+      ? (value as PilotSettings[K])
+      : fallback
+  }
+  const num = (x: number | undefined, fallback: number, lo: number, hi: number) =>
+    clamp(Number.isInteger(x) ? x! : fallback, lo, hi)
+  const max = num(v.max, limits.speed, 1, limits.speed)
+  const low = num(v.low, limits.low, limits.low, limits.high - 10)
+  return {
+    intensity: option('intensity', 'Medium'),
+    area: option('area', 'Dynamic'),
+    edge: option('edge', 'Moderate'),
+    variation: option('variation', 'Varied'),
+    transition: option('transition', 'Smooth'),
+    recovery: option('recovery', 'Regular'),
+    min: num(v.min, Math.min(10, max), 1, max),
+    max,
+    low,
+    high: num(v.high, limits.high, low + 10, limits.high),
+    minutes: num(v.minutes, 0, 0, limits.minutes),
+  }
+}
+
+// Persist only user preferences. No run, cursor or override can survive a restart.
+export function pilotLibrary(value?: PilotLibrary): PilotLibrary | undefined {
+  if (!value?.current) return
+  const profiles: PilotProfile[] = []
+  if (Array.isArray(value.profiles))
+    for (const item of value.profiles) {
+      if (typeof item?.name !== 'string' || !item.settings) continue
+      const name = item.name.trim().slice(0, 40)
+      if (!name || profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) continue
+      profiles.push({ name, settings: fitPilot(item.settings) })
+      if (profiles.length === 40) break
+    }
+  return { current: fitPilot(value.current), profiles }
+}
+export type Course = { seed: number; round: number; since: number; overrideAt?: number }
+export type Target = Pick<MotorDrive, 'speed' | 'low' | 'high'>
+export type PilotStep = Target & { name: string; ms: number }
+export type Flight = Course & { seconds: number; applied: Target }
+export function newCourse(seed: number): Course {
+  return { seed, round: 0, since: 0 }
+}
+export function advance<T extends Course>(course: T, at: number): T {
+  return { ...course, round: course.round + 1, since: at, overrideAt: undefined }
+}
+export function leaveOverride<T extends Course>(course: T, at: number): T {
+  if (course.overrideAt === undefined) return course
+  return {
+    ...course,
+    since: course.since + Math.max(0, at - course.overrideAt),
+    overrideAt: undefined,
+  }
+}
+export function sameTarget(a: Target, b: Target) {
+  return a.speed === b.speed && a.low === b.low && a.high === b.high
+}
+export function pilotCommand(target: Target, seconds: number): MotorDrive {
+  return { autopilot: true, seconds, speed: target.speed, low: target.low, high: target.high }
+}
+export const every = { Often: 1, Regular: 2, Occasional: 3 }
+const edgeTimes = { Gentle: [5, 15], Moderate: [9, 10], Intense: [14, 6] }
+const levels = { 'Warm-up': 0.27, Low: 0.48, Medium: 0.73, High: 1 }
+export function region(area: PilotSettings['area'], p: PilotSettings, l: Limits) {
+  const { low, high } = l
+  const half = Math.max(10, Math.round((high - low) / 2))
+  switch (area) {
+    case 'Head':
+      return { low: high - half, high }
+    case 'Base':
+      return { low, high: low + half }
+    case 'Custom':
+      return { low: p.low, high: p.high }
+    default:
+      return { low, high }
+  }
+}
+
+// Each round is deterministic so the preview, simulation and live commands agree.
+// Smooth changes use a few spaced, intermediate targets, never one request per stroke.
+export function pattern(
+  p: PilotSettings,
+  limits: Limits,
+  c: Course,
+  bridge = true,
+): { name: string; steps: PilotStep[]; ms: number } {
+  let seed = (c.seed ^ Math.imul(c.round + 1, 0x9e3779b9)) >>> 0
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  const v = { Subtle: 0.09, Varied: 0.24, Bold: 0.43 }[p.variation]
+  const shapes = [
+    { name: 'Gradual build', values: [0.42, 0.64, 0.82] },
+    { name: 'Rolling wave', values: [0.6, 0.91, 0.56, 0.84] },
+    { name: 'Double peak', values: [0.8, 0.46, 0.94, 0.58] },
+    { name: 'Staircase', values: [0.35, 0.51, 0.67, 0.83] },
+    { name: 'Slow drift', values: [0.72, 0.6, 0.48, 0.69] },
+    { name: 'Quick shift', values: [0.93, 0.38, 0.88, 0.53] },
+  ]
+  const count = p.variation === 'Subtle' ? 2 : p.variation === 'Varied' ? 4 : 6
+  // Start each set with a build. Rotate the remaining shapes together so
+  // even a skip at the boundary of two sets always changes the pattern.
+  const slot = c.round % count
+  const offset = (c.seed + Math.floor(c.round / count)) >>> 0
+  const shape = shapes[slot === 0 ? 0 : 1 + ((slot - 1 + offset) % (count - 1))]
+  const smooth = p.transition === 'Smooth' || (p.transition === 'Mixed' && random() < 0.5)
+  const [peak, rest] = edgeTimes[p.edge]
+  const recover = (c.round + 1) % every[p.recovery] === 0
+  const top = (p.max - p.min) * levels[p.intensity]
+  const tempo = 1 + v * (random() - 0.5)
+  const steps: PilotStep[] = []
+  const areas = ['Full', 'Head', 'Base'] as const
+  const first = Math.floor(random() * areas.length)
+  let last: Target | undefined =
+    bridge && smooth && c.round > 0
+      ? pattern(p, limits, { ...c, round: c.round - 1 }, false).steps.at(-1)
+      : undefined
+  function add(name: string, amount: number, seconds: number, i: number) {
+    const area =
+      p.area === 'Dynamic'
+        ? areas[(first + Math.floor(i / (v < 0.1 ? 3 : v < 0.3 ? 2 : 1))) % areas.length]
+        : p.area
+    const target = {
+      ...region(area, p, limits),
+      speed: p.min + Math.round(top * clamp(amount, 0, 1)),
+    }
+    if (smooth && last && !sameTarget(target, last)) {
+      const low = Math.round((last.low + target.low) / 2)
+      steps.push({
+        name: 'Transition',
+        ms: 2000,
+        low,
+        high: Math.max(low + 10, Math.round((last.high + target.high) / 2)),
+        speed: Math.round((last.speed + target.speed) / 2),
+      })
+    }
+    steps.push({ ...target, name, ms: Math.max(2, Math.round(seconds * tempo)) * 1000 })
+    last = target
+  }
+  shape.values.forEach((a, i) => add('Movement', a + (random() - 0.5) * v, 4, i))
+  add('Plateau', 1, peak, shape.values.length)
+  if (recover) add('Recovery', 0, rest, shape.values.length + 1)
+  return { name: shape.name, steps, ms: steps.reduce((n, s) => n + s.ms, 0) }
+}
+export function pilotView(p: PilotSettings, limits: Limits, c: Course, at: number) {
+  const block = pattern(p, limits, c)
+  const elapsed = Math.max(0, (c.overrideAt ?? at) - c.since)
+  let pos = 0
+  let i = 0
+  while (i + 1 < block.steps.length && pos + block.steps[i].ms <= elapsed) {
+    pos += block.steps[i++].ms
+  }
+  const step = block.steps[i]
+  const upcoming = block.steps[i + 1] ? null : pattern(p, limits, advance(c, at))
+  const next = upcoming?.steps[0] ?? block.steps[i + 1]
+  const nextName = upcoming?.name ?? next.name
+  const override = c.overrideAt !== undefined
+  const target = override
+    ? { ...region(p.area === 'Custom' ? 'Custom' : 'Full', p, limits), speed: p.max }
+    : step
+  return {
+    block,
+    elapsed,
+    index: i,
+    step,
+    next,
+    nextName,
+    target,
+    override,
+    remaining: Math.max(0, pos + step.ms - elapsed),
+    done: !override && elapsed >= block.ms,
+  }
+}

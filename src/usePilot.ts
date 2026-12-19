@@ -1,0 +1,135 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Limits, MotorDrive, Saved } from './engine.ts'
+import {
+  advance,
+  fitPilot,
+  leaveOverride,
+  newCourse,
+  pilotCommand,
+  pilotView,
+  sameTarget,
+  type Flight,
+  type PilotSettings,
+  type PilotProfile,
+} from './autopilot.ts'
+
+// The scheduler belongs to the playback owner, independent of which page is open.
+export function usePilot(
+  data: Saved,
+  limits: Limits,
+  patch: (v: Partial<Saved>) => void,
+  running: boolean,
+  paused: boolean,
+  blocked: boolean,
+  send: (d: MotorDrive) => Promise<boolean>,
+) {
+  const [at, setAt] = useState(0)
+  const [flight, setFlight] = useState<Flight | null>(null)
+  const [preview, setPreview] = useState(() =>
+    newCourse(crypto.getRandomValues(new Uint32Array(1))[0]),
+  )
+  const settings = fitPilot(data.autopilot?.current, limits)
+  const profiles = data.autopilot?.profiles ?? []
+  const active = running || paused
+  const course = active && flight ? flight : preview
+  const view = pilotView(settings, limits, course, active ? at : 0)
+  const end = settings.minutes * 60000
+  const current = running && flight ? flight.applied : view.target
+  const waiting = running && !sameTarget(current, view.target)
+  const [editing, setEditing] = useState(false)
+  const buttonKey = useRef('')
+  const key = JSON.stringify([settings, limits])
+
+  function change(delta: Partial<PilotSettings>, saved: PilotProfile[] = profiles) {
+    const current = fitPilot(
+      {
+        ...settings,
+        ...delta,
+        minutes: active ? settings.minutes : (delta.minutes ?? settings.minutes),
+      },
+      limits,
+    )
+    patch({ autopilot: { current, profiles: saved } })
+  }
+  function prepare() {
+    const time = paused ? at : 0
+    const seconds = end ? Math.ceil((end - time) / 1000) : 0
+    const command = pilotCommand(view.target, seconds)
+    return { command, time, initial: { ...course, seconds, applied: view.target } }
+  }
+  function started(initial: Flight) {
+    setFlight(initial)
+    buttonKey.current = ''
+  }
+  function reset() {
+    setFlight(null)
+    setAt(0)
+    buttonKey.current = ''
+    setPreview(newCourse(crypto.getRandomValues(new Uint32Array(1))[0]))
+  }
+  function freeze(time: number) {
+    setAt(time)
+    setFlight((f) => f && leaveOverride(f, time))
+    buttonKey.current = key
+  }
+  function skip() {
+    if (!running || view.override || blocked) return
+    setFlight((f) => f && advance(f, at))
+  }
+  function override() {
+    if (!running || blocked) return
+    setFlight(
+      (f) => f && (f.overrideAt === undefined ? { ...f, overrideAt: at } : leaveOverride(f, at)),
+    )
+  }
+  // Never enqueue a backlog after slow replies. Recompute the latest desired
+  // target only after the preceding edit has been acknowledged.
+  const latest = useRef({ send, flight, view })
+  latest.current = { send, flight, view }
+  const { low, high, speed } = view.target
+  useEffect(() => {
+    if (!running || blocked || editing) return
+    if (view.done) {
+      setFlight((f) => f && advance(f, at))
+      return
+    }
+    if (!waiting) return
+    const timer = setTimeout(
+      async () => {
+        const { send, flight, view } = latest.current
+        if (!flight || view.done || sameTarget(flight.applied, view.target)) return
+        setEditing(true)
+        try {
+          if (await send(pilotCommand(view.target, flight.seconds)))
+            setFlight((f) => f && { ...f, applied: view.target })
+        } finally {
+          setEditing(false)
+        }
+      },
+      view.override ? 0 : 130,
+    )
+    return () => clearTimeout(timer)
+  }, [running, blocked, editing, low, high, speed, view.done, view.override, waiting])
+  return {
+    settings,
+    change,
+    profiles,
+    running,
+    paused,
+    active,
+    current,
+    course,
+    view,
+    at: active ? at : 0,
+    setAt,
+    end,
+    prepare,
+    started,
+    reset,
+    freeze,
+    skip,
+    override,
+    waiting: waiting || editing,
+    buttonReady: buttonKey.current === key,
+  }
+}

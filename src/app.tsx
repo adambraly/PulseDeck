@@ -13,6 +13,7 @@ import {
   LibraryBig,
   LockKeyhole,
   Gauge,
+  Orbit,
   X,
   SlidersHorizontal,
   SlidersVertical,
@@ -28,6 +29,7 @@ import { useDeck, pages, type Deck } from './useDeck.ts'
 import { Logo, DeviceArt } from './visuals.tsx'
 import { StopButton, Switch, Range, Modal, Dual } from './ui.tsx'
 import { PumpMeter, VacuumLimit } from './Pump.tsx'
+import { Autopilot } from './AutopilotPanel.tsx'
 import { ManualDrive } from './ManualDrive.tsx'
 import { Dashboard } from './dashboard.tsx'
 import { Generator, Studio, Library } from './studio.tsx'
@@ -188,6 +190,7 @@ const nav = [
   LibraryBig,
   Settings,
   Gauge,
+  Orbit,
 ]
 function App() {
   const d = useDeck()
@@ -230,7 +233,7 @@ function App() {
         </div>
         <div className="navblock">
           <div className="cap">Workspace</div>
-          {[0, 6, 1, 2, 3, 4].map(button)}
+          {(d.pilotAvailable ? [0, 6, 7, 1, 2, 3, 4] : [0, 6, 1, 2, 3, 4]).map(button)}
         </div>
         <div className="spacer" />
         {d.pair.engaged ? (
@@ -403,6 +406,7 @@ function App() {
               />
             </div>
           )}
+          {current === 7 && d.pilotAvailable && <Autopilot d={d} />}
           {current === 6 && d.pair.engaged && <PairedMode d={d} />}
           {current === 0 && (d.pair.engaged ? <PairOverview d={d} /> : <Dashboard d={d} />)}
           {current === 1 && (d.pair.engaged ? <PairStudio d={d} /> : <Studio d={d} />)}
@@ -436,7 +440,7 @@ function App() {
             Exit fullscreen without stopping video <kbd>Esc</kbd>
           </div>
           <div className="apart">
-            Stop Session Studio or Manual Drive <kbd>Esc</kbd>
+            Stop Studio, Autopilot or Manual Drive <kbd>Esc</kbd>
           </div>
           <div className="apart">
             Global stop while connected <kbd>Ctrl + Shift + Space</kbd>
@@ -451,7 +455,8 @@ function App() {
           {!d.pair.engaged && d.model === 'ultra' && (
             <p>
               With the Ultra button feed online, press Pause on the device to pause a session or
-              video. Press it again to resume. In Manual Drive it ends the run.
+              video, or pause Autopilot. Press it again to resume an unchanged run. In Manual Drive
+              it ends the run.
             </p>
           )}
           <p>
