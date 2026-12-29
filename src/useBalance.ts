@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Stroke, ValveWindow } from './glide.ts'
-import { StrokeBalance, type BalanceState, type ValveLimits } from './strokeBalance.ts'
+import {
+  StrokeBalance,
+  type BalanceState,
+  type ValveAction,
+  type ValveLimits,
+} from './strokeBalance.ts'
 
 export type BalanceApi = {
   valveBalance: (limits?: ValveLimits, reset?: boolean) => Promise<BalanceState>
@@ -13,6 +18,7 @@ export function useBalance(fail: (e: unknown) => void) {
   const [sim, update] = useState(() => new StrokeBalance().state)
   const [sandbox] = useState(() => new StrokeBalance(undefined, update))
   const release = useRef<(() => void) | null>(null)
+  const [target, setTarget] = useState<{ field: keyof ValveLimits | 'reset' | 'limits' }>()
   const [pending, setPending] = useState(false)
   useEffect(() => {
     window.pulse.watchBalance(show)
@@ -37,12 +43,12 @@ export function useBalance(fail: (e: unknown) => void) {
       setPending(false)
     }
   }
-  function simulate(side: Stroke, width: number, manual: boolean, done?: () => void) {
-    const request = sandbox.begin(side, width, manual)
+  function simulate(side: Stroke, width: number, action: ValveAction, done?: () => void) {
+    const request = sandbox.begin(side, width, action)
     if (!request) return null
     const start = performance.now()
-    const ms = manual ? request.cap : width
-    const timer = window.setTimeout(() => finish(ms), ms)
+    const ms = action === 'hold' ? request.cap : width
+    const timer = Number.isFinite(ms) ? window.setTimeout(() => finish(ms), ms) : undefined
     function finish(time: number) {
       if (release.current !== finishNow) return
       release.current = null
@@ -57,13 +63,14 @@ export function useBalance(fail: (e: unknown) => void) {
     return finishNow
   }
   const cancel = () => release.current?.()
-  return { real, sim, configure, simulate, cancel, pending }
+  return { real, sim, configure, simulate, cancel, pending, target, setTarget }
 }
 
 export function useSimulatedWindows(
   windows: ValveWindow[] | undefined,
   at: number,
   balance: ReturnType<typeof useBalance>,
+  paired: boolean,
 ) {
   const last = useRef(-1)
   const index = useRef(0)
@@ -84,7 +91,8 @@ export function useSimulatedWindows(
     last.current = at
     while (index.current < windows.length && windows[index.current].start <= at) {
       const w = windows[index.current++]
-      if (w.start >= earliest && w.end > at) balance.simulate(w.side, w.end - w.start, false)
+      if (w.start >= earliest && w.end > at)
+        balance.simulate(w.side, w.end - w.start, paired ? 'paired' : 'solo')
     }
   }, [windows, at])
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Wind, ChevronDown, Settings2 } from 'lucide-react'
 import type { Deck } from './useDeck.ts'
 import {
@@ -8,30 +8,56 @@ import {
   type ValveLimits,
   type BalanceState,
 } from './strokeBalance.ts'
-import { strokeName, type Stroke } from './glide.ts'
+import { strokeName, valves, type Stroke } from './glide.ts'
+import { offline } from './paired.ts'
 import './valves.css'
 
 const signed = (n: number) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0')
 export function BalanceStrip({ d, compact = false }: { d: Deck; compact?: boolean }) {
   const state = d.balanceState
+  const solo = !d.pair.engaged && !d.pairSetup && !d.drivePlaying && (d.page !== 6 || !!d.owner)
   const [, refresh] = useState(0)
   useEffect(() => {
-    if (!state || !(state.limits.gapMs || state.limits.perMinute)) return
+    if (!solo || !state || !(state.limits.gapMs || state.limits.perMinute)) return
     const timer = setInterval(() => refresh((v) => v + 1), 500)
     return () => clearInterval(timer)
-  }, [state])
+  }, [state, solo])
   if (!state) return null
   const { count, ms, pending, uncertain, limits } = state
+  const skipped = state.message && state.skippedSolo === solo && !pending
+  const reveal = (field: keyof ValveLimits | 'reset' | 'limits') => {
+    d.balance.setTarget({ field })
+    if (d.page !== 5) d.go(5)
+  }
+  const warning = (uncertain || skipped) && (
+    <button
+      className="vb-review"
+      type="button"
+      onClick={() => reveal(uncertain ? 'reset' : (state.blockedBy ?? 'limits'))}
+    >
+      <Wind size={16} />
+      <span>
+        {uncertain ? 'Valve command unconfirmed. Stroke − and Stroke + locked.' : state.message}
+      </span>
+      <b>{uncertain ? 'Review reset' : 'Review limits'} →</b>
+    </button>
+  )
+  if (uncertain || !solo)
+    return warning ? (
+      <div className={'vb-strip vb-warning' + (compact ? ' compact' : '')} role="status">
+        {warning}
+      </div>
+    ) : null
   const side = (s: Stroke) => {
     const a = allowance(state, s)
     return (
       <span
         key={s}
         className={'vb-' + s}
-        title={a.reason || 'Up to ' + a.room + ' ms available for one hold'}
+        title={a.reason || 'Up to ' + a.room + ' ms available for one opening'}
       >
         {strokeName(s)} <b>{limits[s]}</b>
-        {!pending && !uncertain
+        {!pending
           ? a.reason
             ? ' · ' + a.reason
             : !compact
@@ -52,21 +78,18 @@ export function BalanceStrip({ d, compact = false }: { d: Deck; compact?: boolea
       </strong>
       {side('minus')}
       {side('plus')}
-      {!compact && d.page !== 5 && (
-        <button className="textbtn" title="Edit stroke limits in Settings" onClick={() => d.go(5)}>
+      {!skipped && !compact && d.page !== 5 && (
+        <button
+          className="textbtn"
+          title="Edit stroke limits in Settings"
+          onClick={() => reveal('limits')}
+        >
           <Settings2 size={14} />
           Limits
         </button>
       )}
-      {(uncertain || pending || state.message) && (
-        <small className="vb-status">
-          {uncertain
-            ? 'Check the valves. Openings locked until you reset in Settings.'
-            : pending
-              ? strokeName(pending) + ' requested'
-              : state.message}
-        </small>
-      )}
+      {warning}
+      {pending && <small className="vb-status">{strokeName(pending)} requested</small>}
     </div>
   )
 }
@@ -76,6 +99,31 @@ export function ValveSettings({ d }: { d: Deck }) {
   return <ValveEditor d={d} state={state} key={JSON.stringify(state.limits) + d.liveGlide} />
 }
 function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
+  const details = useRef<HTMLDetailsElement>(null)
+  const { target, setTarget } = d.balance
+  useEffect(() => {
+    if (!target || !details.current) return
+    details.current.open = true
+    // Wait until the route's normal scroll-to-top has run, including fullscreen exit.
+    const frame = requestAnimationFrame(() => {
+      const el = details.current?.querySelector<HTMLElement>('[data-valve="' + target.field + '"]')
+      if (el) {
+        const focus = el.matches(':disabled') ? details.current : el
+        focus?.focus({ preventScroll: true })
+        el.scrollIntoView({ block: 'center' })
+        el.animate(
+          [
+            { boxShadow: '0 0 0 3px #ffb688', offset: 0 },
+            { boxShadow: '0 0 0 3px #ffb688', offset: 0.8 },
+            { boxShadow: '0 0 0 3px transparent' },
+          ],
+          4000,
+        )
+      }
+      setTarget(undefined)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target, setTarget])
   const [draft, set] = useState(state.limits)
   const [confirm, ask] = useState(false)
   const locked = !!(
@@ -89,6 +137,8 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
     d.pairedProject.playing ||
     state.pending
   )
+  const glide = d.pair.engaged ? d.pair.state?.glide : d.device
+  const closed = !d.liveGlide || (!!glide && !offline(glide) && valves(glide) === 'closed')
   const changed = JSON.stringify(draft) !== JSON.stringify(state.limits)
   function field(k: keyof ValveLimits, name: string, info: string) {
     const value = draft[k]
@@ -96,6 +146,7 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
       <label>
         <span>{name}</span>
         <input
+          data-valve={k}
           aria-label={name}
           type="number"
           min={0}
@@ -117,19 +168,19 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
   )
   return (
     <section className="panel vb-settings">
-      <details open={state.uncertain || undefined}>
-        <summary>
+      <details ref={details} tabIndex={-1} open={state.uncertain || undefined}>
+        <summary data-valve="limits">
           <Wind size={19} />
           VacuGlide stroke limits
           <small>
-            All modes · −{state.limits.minus} / +{state.limits.plus}
+            Solo playback · −{state.limits.minus} / +{state.limits.plus}
           </small>
           <ChevronDown size={16} />
         </summary>
         <p>
-          Each opening moves the count by one. Time is tracked separately at {unitMs} ms per count.
-          Whichever limit you reach first blocks that direction. Opposite openings offset both by
-          their own count and duration.
+          <b>Manual Drive and paired runs skip the rolling limits.</b> Solo Autopilot, Studio and
+          Media Center track count and open time separately ({unitMs} ms per count). Opposite
+          openings offset one count and their own duration.
         </p>
         <div className="vb-fields">
           {field(
@@ -142,15 +193,27 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
             'Stroke + limit',
             draft.plus ? draft.plus * unitMs + ' ms net' : 'Disabled',
           )}
-          {field('maxMs', 'Max open (ms)', '0 uses remaining time')}
+          {field('maxMs', 'Max open (ms)', '0 adds no time cap')}
           {field('gapMs', 'Closed gap (ms)', '0 adds no delay')}
           {field('perMinute', 'Openings / min', '0 adds no rate cap')}
         </div>
         <small>
-          Holds end at the remaining allowance. Timed openings that won’t fit are skipped. A zero
-          direction limit disables that direction. The app times requests and cannot measure
-          pressure or verify fit. A network failure can leave a valve open.
+          All modes respect disabled directions (zero), Max open, Closed gap and Openings / min.
+          PulseDeck cannot measure pressure or fit. A network failure can leave a valve open.
         </small>
+        {state.uncertain && (
+          <p className="vb-status" role="status">
+            <b>Both directions locked.</b>{' '}
+            {locked
+              ? d.pair.engaged
+                ? 'Stop both devices before resetting.'
+                : 'Stop playback before resetting.'
+              : !closed
+                ? 'Wait for VacuGlide to report both valves closed.'
+                : 'Both valves report closed. Check the device before resetting.'}{' '}
+            Reset clears the lock and solo balance without moving the valves.
+          </p>
+        )}
         <div className="row wrap">
           <button
             className="primary"
@@ -163,7 +226,8 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
             <>
               <button
                 className="stop"
-                disabled={locked}
+                data-valve="reset"
+                disabled={locked || !closed}
                 onClick={async () => {
                   if (await d.balance.configure(state.limits, true, d.liveGlide)) ask(false)
                 }}
@@ -175,7 +239,12 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
               </button>
             </>
           ) : (
-            <button className="secondary" disabled={locked || changed} onClick={() => ask(true)}>
+            <button
+              className="secondary"
+              data-valve="reset"
+              disabled={locked || changed || !closed}
+              onClick={() => ask(true)}
+            >
               Reset {d.liveGlide ? 'live' : 'simulation'} balance
             </button>
           )}
@@ -186,11 +255,13 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
                 ? 'Enter whole numbers within the displayed controls.'
                 : confirm
                   ? 'Only reset after checking the device. This sends no valve commands.'
-                  : 'The balance persists between runs.'}
+                  : changed
+                    ? 'Save changes before resetting.'
+                    : 'The solo balance persists between runs.'}
           </small>
         </div>
       </details>
-      <BalanceStrip d={d} />
+      {!state.uncertain && <BalanceStrip d={d} />}
     </section>
   )
 }

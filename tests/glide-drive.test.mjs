@@ -206,28 +206,30 @@ test('a valve request failure disables motion and no automatic retry opens the v
   await assert.rejects(c.stroke('plus', 'medium'))
 })
 
-test('a renewed manual hold closes at the shared time limit and cannot restart in another run', async (t) => {
+test('Manual Drive holds and pulses work beyond a saved solo limit without changing it', async (t) => {
   const { controller: c, writes, state } = await remote(t)
   c.balance.configure({ ...c.balance.state.limits, plus: 1 })
+  c.balance.begin('plus', 300).finish(300, true)
   await c.drive(drive, defaults)
   const held = c.stroke('plus')
   const keepAlive = setInterval(() => c.strokeHeld(), 70)
   try {
     await new Promise((resolve) => setTimeout(resolve, 415))
-    assert.equal(state.strokePlusValve, false)
+    assert.equal(state.strokePlusValve, true)
   } finally {
     clearInterval(keepAlive)
     await c.stroke(null)
     await held
   }
   assert.equal(c.balance.state.count, 1)
-  assert.ok(c.balance.state.ms >= 280 && c.balance.state.ms <= 300)
+  assert.equal(c.balance.state.ms, 300)
+  assert.equal(state.strokePlusValve, false)
   await c.stop()
   await c.drive(drive, defaults)
   await c.stroke('plus', 'high')
-  assert.equal(writes.filter(([r, b]) => r === 'valve/stroke-plus' && b.valveState).length, 1)
+  assert.equal(writes.filter(([r, b]) => r === 'valve/stroke-plus' && b.valveState).length, 2)
   await c.stroke('minus', 'high')
-  assert.equal(c.balance.state.count, 0)
-  assert.equal(c.balance.state.ms <= 300 - pulses.high.width, true)
+  assert.equal(c.balance.state.count, 1)
+  assert.equal(c.balance.state.ms, 300)
   await c.stop()
 })

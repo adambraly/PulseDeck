@@ -227,7 +227,7 @@ export function usePair(
         holding.current = null
         setHeld(null)
       }
-      if (!sandbox.simulate(side, 0, true, finish)) finish()
+      if (!sandbox.simulate(side, 0, 'hold', finish)) finish()
     }
     if (live) {
       renewal.current = window.setInterval(() => api.strokeHeld(), 300)

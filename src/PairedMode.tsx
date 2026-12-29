@@ -255,7 +255,7 @@ export function Hold({ d, side, disabled = false }: Props & { side: Stroke; disa
     <button
       className={'pair-hold ' + side}
       aria-pressed={p.held === side}
-      disabled={disabled || (!p.arm && p.held !== side)}
+      disabled={disabled || d.balanceState?.uncertain || (!p.arm && p.held !== side)}
       onPointerDown={(e) => {
         if (e.button === 0 && e.isPrimary) {
           e.currentTarget.setPointerCapture(e.pointerId)

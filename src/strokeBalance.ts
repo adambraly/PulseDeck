@@ -25,6 +25,9 @@ export function valveLimits(x: ValveLimits): ValveLimits {
   }
   return result
 }
+// Only automated standalone playback shares the rolling fit balance.
+// A hold can be renewed, whereas a pulse must fit its whole requested width.
+export type ValveAction = 'solo' | 'manual-pulse' | 'paired' | 'hold'
 export type BalanceState = {
   limits: ValveLimits
   count: number
@@ -32,31 +35,39 @@ export type BalanceState = {
   pending?: Stroke
   uncertain: boolean
   message: string
+  skippedSolo?: boolean
+  blockedBy?: keyof ValveLimits
   last: number
   starts: number[]
 }
 const sign = (side: Stroke) => (side === 'plus' ? 1 : -1)
-export function allowance(s: BalanceState, side: Stroke, now = Date.now()) {
-  const k = sign(side)
+export function allowance(
+  s: BalanceState,
+  side: Stroke,
+  action: ValveAction = 'solo',
+  now = Date.now(),
+) {
+  const blocked = (reason: string, field?: keyof ValveLimits) => ({ reason, field, room: 0 })
+  if (s.uncertain) return blocked('Check valves and reset while idle')
+  if (s.pending) return blocked('Valve busy')
   const n = s.limits[side]
-  const room = Math.max(0, unitMs * n - k * s.ms)
-  const recent = s.starts.filter((t) => now - t < 60000)
-  const reason = s.uncertain
-    ? 'Check valves and reset while idle'
-    : s.pending
-      ? 'Valve busy'
-      : !n
-        ? 'Direction disabled'
-        : k * s.count >= n
-          ? 'Count limit'
-          : !room
-            ? 'Time limit'
-            : s.limits.gapMs && now - s.last < s.limits.gapMs
-              ? 'Closed gap'
-              : s.limits.perMinute && recent.length >= s.limits.perMinute
-                ? 'Minute limit'
-                : ''
-  return { reason, room: reason ? 0 : Math.min(room, s.limits.maxMs || Infinity) }
+  if (!n) return blocked('Direction disabled', side)
+  let room = Infinity
+  if (action === 'solo') {
+    const k = sign(side)
+    if (k * s.count >= n) return blocked('Count limit', side)
+    room = unitMs * n - k * s.ms
+    if (room <= 0) return blocked('Time limit', side)
+  }
+  const { gapMs, perMinute, maxMs } = s.limits
+  if (gapMs && now - s.last < gapMs) return blocked('Closed gap', 'gapMs')
+  if (perMinute && s.starts.filter((t) => now - t < 60000).length >= perMinute)
+    return blocked('Minute limit', 'perMinute')
+  return {
+    reason: '',
+    field: maxMs && maxMs <= room ? ('maxMs' as const) : side,
+    room: Math.min(room, maxMs || Infinity),
+  }
 }
 // Two signed balances. One opposite opening offsets one request, and only
 // the requested time offsets time. A late or missing close is never a credit.
@@ -106,20 +117,22 @@ export class StrokeBalance {
       ...(reset ? { ms: 0, count: 0, uncertain: false } : {}),
     })
   }
-  allows(side: Stroke, ms: number, manual = false, now = Date.now()) {
-    const { reason, room } = allowance(this.state, side, now)
-    if (room > 0 && (manual || ms <= room)) return true
+  allows(side: Stroke, ms: number, action: ValveAction = 'solo', now = Date.now()) {
+    const { reason, room, field } = allowance(this.state, side, action, now)
+    if (room > 0 && (action === 'hold' || ms <= room)) return true
     const message =
       'Stroke ' +
       (side === 'plus' ? '+' : '−') +
       ' skipped · ' +
-      (reason || 'Opening exceeds remaining time')
-    if (message !== this.state.message) this.change({ message })
+      (reason || (field === 'maxMs' ? 'Max open time' : 'Opening exceeds remaining time'))
+    const skippedSolo = action === 'solo'
+    if (message !== this.state.message || this.state.skippedSolo !== skippedSolo)
+      this.change({ message, skippedSolo, blockedBy: field })
     return false
   }
-  begin(side: Stroke, ms: number, manual = false, now = Date.now()) {
-    if (!this.allows(side, ms, manual, now)) return
-    const cap = allowance(this.state, side, now).room
+  begin(side: Stroke, ms: number, action: ValveAction = 'solo', now = Date.now()) {
+    if (!this.allows(side, ms, action, now)) return
+    const cap = allowance(this.state, side, action, now).room
     const starts = [...this.state.starts.filter((t) => now - t < 60000).slice(-119), now]
     this.change({ pending: side, starts, message: '' })
     let finished = false
@@ -139,8 +152,12 @@ export class StrokeBalance {
           return
         }
         this.change({
-          count: s.count + sign(side),
-          ms: s.ms + sign(side) * Math.max(0, Math.round(duration)),
+          ...(action === 'solo'
+            ? {
+                count: s.count + sign(side),
+                ms: s.ms + sign(side) * Math.max(0, Math.round(duration)),
+              }
+            : {}),
           pending: undefined,
           last: closedAt,
         })

@@ -305,6 +305,25 @@ const program = () =>
   )
 const permit = () => true
 
+test('paired Studio honors its project cap independently of an exhausted solo balance', async (t) => {
+  const { pair, connect, log } = fake(t)
+  await connect()
+  const ledger = pair.glide.balance
+  ledger.configure({ ...ledger.state.limits, minus: 1 })
+  ledger.begin('minus', 300).finish(300, true)
+  const p = program()
+  p.events = []
+  p.caps = { minusTotal: 1 }
+  await pair.playStudio(p, 0, false, permit)
+  assert.equal(pair.glide.pairPulse('minus', 100), true)
+  await wait(180)
+  assert.equal(pair.glide.pairPulse('minus', 100), false)
+  assert.equal(ledger.state.count, -1)
+  assert.equal(ledger.state.ms, -300)
+  assert.equal(log.filter((k) => k === 'glide/valve/stroke-minus').length, 2)
+  await pair.stop()
+})
+
 const movie = () => readPlan('test.csv', '0,10\n2000,50\n10000,20\n')
 const startMovie = (pair, at = 0) => pair.playMedia(movie(), defaults, at, 10000, false, permit)
 test('Paired video uploads and seeks only Ultra. Manual speed, holds and Glide stop leave video running', async (t) => {
@@ -990,31 +1009,38 @@ test('A timing log write failure never prevents playback or either stop', async 
   for (const m of ['ultra', 'glide']) assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
 })
 
-test('paired Autopilot respects direction, cadence and the same live limits as manual controls', async (t) => {
+test('paired Autopilot and Manual Drive preserve an exhausted solo balance and respect cadence', async (t) => {
   const { pair, connect, log, states } = fake(t)
   await connect()
   const l = pair.glide.balance
   l.configure({ ...l.state.limits, plus: 1 })
+  l.begin('plus', 300).finish(300, true)
   const pilot = { direction: 'Plus only', cadence: 'Frequent', width: 200 }
   await pair.start({ ...initial, pilot }, limits)
   await assert.rejects(pair.stroke('plus'))
   assert.equal(await pair.pilotPulse('minus', false), false)
   assert.equal(await pair.pilotPulse('plus', false), true)
   assert.equal(l.state.count, 1)
-  assert.equal(l.state.ms, 200)
-  assert.equal(await pair.pilotPulse('plus', true), false)
+  assert.equal(l.state.ms, 300)
+  assert.equal(await pair.pilotPulse('plus', true), true)
   assert.equal(await pair.pilotPulse('minus', true), true)
-  assert.equal(l.state.count, 0)
-  assert.equal(l.state.ms, 0)
+  assert.equal(l.state.count, 1)
+  assert.equal(l.state.ms, 300)
   assert.equal(await pair.pilotPulse('plus', false), false)
-  assert.equal(log.filter((x) => x === 'glide/valve/stroke-plus').length, 2)
+  assert.equal(log.filter((x) => x === 'glide/valve/stroke-plus').length, 4)
   assert.equal(await pair.pilotPulse('plus', true), true)
   await pair.stop()
   assert.equal(states.glide.strokePlusValve, false)
   await pair.start(initial, limits)
   const before = log.length
-  await pair.stroke('plus')
-  assert.equal(log.slice(before).filter((x) => x === 'glide/valve/stroke-plus').length, 0)
+  const hold = pair.stroke('plus')
+  await wait(25)
+  assert.equal(states.glide.strokePlusValve, true)
+  await pair.stroke(null)
+  await hold
+  assert.equal(log.slice(before).filter((x) => x === 'glide/valve/stroke-plus').length, 2)
+  assert.equal(l.state.count, 1)
+  assert.equal(l.state.ms, 300)
   assert.equal(await pair.pilotPulse('minus', true), false)
   await pair.stop()
 })

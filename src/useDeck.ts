@@ -344,6 +344,7 @@ export function useDeck() {
     simulation,
     pair.engaged ? pairedProject.at : mediaPlaying ? playlist.at : sessionAt,
     balance,
+    pair.engaged,
   )
   const otherPairMode =
     pair.engaged && (pair.playing || pair.studioBusy || pairedProject.playing || pilot.running)
@@ -599,7 +600,10 @@ export function useDeck() {
       if (liveGlide) await api.pilotPulse(side, manual)
       else
         await new Promise<void>((resolve) => {
-          if (!balance.simulate(side, pilot.settings.width, false, resolve)) resolve()
+          if (
+            !balance.simulate(side, pilot.settings.width, pair.engaged ? 'paired' : 'solo', resolve)
+          )
+            resolve()
         })
     } catch (e) {
       if (ticket === u.epoch && u.owner === 'autopilot') {
@@ -632,10 +636,13 @@ export function useDeck() {
     if (!pilot.end || pilot.at + pilot.settings.width < pilot.end)
       void triggerPilot(pulseSide(pilot.settings, index), false)
   }, [pilot.at, pilot.running, pilotMode])
+  // A queued effect from the 'starting' render can run after begin() has
+  // claimed the new run. Match its rendered owner as well as the live one.
   useEffect(() => {
     if (
       pair.live &&
-      u.owner === 'autopilot' &&
+      owner === 'autopilot' &&
+      u.owner === owner &&
       (!pair.state?.values?.pilot || pair.state.phase !== 'running')
     ) {
       ++u.epoch
@@ -848,7 +855,8 @@ export function useDeck() {
   useEffect(() => {
     if (
       pair.live &&
-      u.owner === 'media' &&
+      owner === 'media' &&
+      u.owner === owner &&
       (!pair.state?.media || pair.state.phase !== 'running')
     ) {
       ++u.epoch

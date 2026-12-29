@@ -109,7 +109,9 @@ Set speed from zero to the configured limit. Zero ends a Manual Drive run. Hold 
 
 ### VacuGlide stroke limits
 
-Open **Settings → VacuGlide stroke limits** with Glide or the pair selected. Manual Drive, Autopilot, Studio playback and Media Center share two running balances. One tracks the number of confirmed openings. The other tracks requested open time. Each limit allows 300 ms per count. Set a direction to zero to disable it.
+Open **Settings → VacuGlide stroke limits** with Glide or the pair selected. **Standalone VacuGlide Autopilot, Studio and Media Center** share two balances. One tracks the net number of confirmed openings. The other tracks net requested open time. Each limit allows 300 ms per count.
+
+**Manual Drive** (including its automatic pulses) and **all paired modes** ignore those two balances and leave them unchanged. Returning to standalone playback restores the same allowance.
 
 | Direction | Default count limit | Default net time limit |
 | --- | ---: | ---: |
@@ -124,11 +126,13 @@ Open **Settings → VacuGlide stroke limits** with Glide or the pair selected. M
 | One 100 ms Stroke − pulse confirmed | +2 | +800 ms | 100 ms |
 | Request another 300 ms Stroke + pulse | +2 | +800 ms | 100 ms, so the pulse is skipped |
 
-A single 900 ms Stroke + hold from zero uses all the plus time at a count of +1. PulseDeck requests closure when the remaining time runs out. PulseDeck skips a timed opening that would exceed either limit. Project rules can further restrict requests.
+A single 900 ms Stroke + pulse from zero uses all the plus time at a count of +1. PulseDeck skips a solo pulse that would exceed either limit. Live balances persist across runs, reconnections and restarts. Simulation uses a separate temporary balance.
 
-- **Max open (ms)** caps a single opening. **Closed gap (ms)** adds a minimum wait after confirmed closure. **Openings / min** limits requests in both directions over a rolling 60 seconds. Zero leaves each extra restriction off.
-- Live balances persist on this PC across modes, runs, reconnections and restarts. Simulation uses a separate temporary balance with the same limits.
-- An unconfirmed opening or closure locks new requests. Check the valves and device first. While connected and idle, use **Reset live balance** to clear the live count and time. The reset sends no valve command and preserves gap and minute restrictions.
+The following controls apply in every mode.
+
+- A direction set to zero stays disabled. **Max open (ms)** caps each opening. **Closed gap (ms)** sets a minimum wait after closure. **Openings / min** limits requests over a rolling 60 seconds. Zero leaves each of these three optional timing restrictions off. Project rules still apply.
+- Select **Review limits** on a skipped request to highlight the relevant setting.
+- An unconfirmed valve command locks both directions. Select **Review reset** to open Settings and highlight **Reset live balance**. Stop playback, check the device and verify both valves report closed. While connected and idle, choose **Reset live balance** and then **Confirm reset**. This clears the lock and solo balance without sending a valve command. Gap and minute restrictions remain in effect.
 
 These values track PulseDeck requests. Actual open time, air volume, pressure and fit are unknown. Commands from another controller are outside the balance. Equal and opposite pulses may have different physical effects.
 

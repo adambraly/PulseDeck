@@ -409,6 +409,12 @@ export class Controller {
   releasePairPulse() {
     if (this.groupStop && this.sequence && !this.manual && this.hold?.pulse) this.hold.release()
   }
+  // Derive the policy from the live controller, never from the visible page.
+  private get pulseAction() {
+    if (this.groupStop) return 'paired' as const
+    if (this.manual && !this.manual.glidePilot) return 'manual-pulse' as const
+    return 'solo' as const
+  }
   pairPulse(side: Stroke, width: number) {
     if (
       !this.groupStop ||
@@ -424,7 +430,7 @@ export class Controller {
       this.device.mode !== 'SYNC_SCRIPT_PLAYING' ||
       valves(this.device) !== 'closed' ||
       performance.now() >= this.deadline ||
-      !this.balance.allows(side, width) ||
+      !this.balance.allows(side, width, this.pulseAction) ||
       !this.sequence.budget.reserve(side)
     )
       return false
@@ -658,7 +664,11 @@ export class Controller {
           performance.now() < this.deadline &&
           this.device.mode === 'SYNC_SCRIPT_PLAYING' &&
           valves(this.device) === 'closed' &&
-          this.balance.allows(window.side, Math.max(1, Math.floor(window.end - now))) &&
+          this.balance.allows(
+            window.side,
+            Math.max(1, Math.floor(window.end - now)),
+            this.pulseAction,
+          ) &&
           seq.budget.reserve(window.side)
         ) {
           void this.openValve(window.side, Math.max(1, Math.floor(window.end - now)), true).catch(
@@ -695,7 +705,7 @@ export class Controller {
         return false
       this.manual.nextPulse = now + cadenceMs[p.cadence] - 350
     }
-    if (!this.balance.allows(side, p.width)) return false
+    if (!this.balance.allows(side, p.width, this.pulseAction)) return false
     await this.openValve(side, p.width, true)
     return true
   }
@@ -732,7 +742,7 @@ export class Controller {
         : s.operationalMode === 'SYNC_SCRIPT_PLAYING' &&
           s.syncScriptToken === this.script &&
           !s.syncScriptLoop
-    const charge = this.balance.begin(side, delay, !pulse)
+    const charge = this.balance.begin(side, delay, pulse ? this.pulseAction : 'hold')
     if (!charge) return
     let duration = 0
     const budget = this.sequence?.budget

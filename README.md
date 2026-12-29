@@ -54,7 +54,7 @@ You can browse without interrupting playback. Check the device menu beside **Sto
 
 ### VacuGlide stroke limits
 
-Under **Settings → VacuGlide stroke limits**, set separate limits for Stroke + and Stroke −. PulseDeck tracks both the count and the requested open time across modes and restarts. Simulation keeps a separate balance. [See how a long hold affects the next request](docs/user-guide.md#vacuglide-stroke-limits).
+In **Settings → VacuGlide stroke limits**, set the rolling Stroke + and Stroke − limits for standalone VacuGlide playback. Manual Drive and paired sessions leave the solo count and open time unchanged. If PulseDeck cannot confirm a valve command, select **Review reset** to find the recovery controls. [See the limits and reset steps](docs/user-guide.md#vacuglide-stroke-limits).
 
 ## Choosing a mode
 

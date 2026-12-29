@@ -185,8 +185,11 @@ async function mockPair() {
         else if (route === 'target-speed')
           Object.assign(s, { operationalMode: 'TARGET_SPEED_PLAYING', targetSpeed: v.targetSpeed })
         else if (route === 'valve/stroke-minus') s.strokeMinusValve = v.valveState
-        else if (route === 'valve/stroke-plus') s.strokePlusValve = v.valveState
-        else if (route.endsWith('/stop'))
+        else if (route === 'valve/stroke-plus') {
+          s.strokePlusValve = v.valveState
+          if (v.valveState && test.unconfirmedOpen)
+            return Response.json({ ...s, strokePlusValve: false })
+        } else if (route.endsWith('/stop'))
           s.operationalMode = model === 'ultra' ? 'OSCILLATOR_PAUSED' : 'TARGET_SPEED_PAUSED'
         else throw Error('Unexpected command')
       }
@@ -232,7 +235,7 @@ async function glidePilotChecks() {
   await drawer.locator('summary').click()
   await drawer.getByLabel('Stroke + limit').fill('1')
   await click('Save limits')
-  await drawer.getByText(/All modes.*\+1/).waitFor()
+  await drawer.getByText(/Solo playback.*\+1/).waitFor()
   if (await drawer.locator('details[open]').count()) await drawer.locator('summary').click()
   await open()
   assert.equal(await page.getByText('Stroke area').count(), 0)
@@ -273,14 +276,24 @@ async function glidePilotChecks() {
           .length,
     )
   assert.equal(await countOpen(), 2)
+  await win.getByRole('button', { name: /Count limit.*Review limits/ }).click()
+  await win.waitForFunction(
+    () => document.querySelector('[data-valve="plus"]:disabled')?.getAnimations().length > 0,
+  )
+  assert.equal((await balance()).count, 1)
+  await open()
+  await pilot('Pause').waitFor()
   await stop()
   await pilot('Start Autopilot').waitFor()
   await click('Manual Drive')
   await click('Start device')
   await button('End run').waitFor()
   const plus = win.locator('.glide-remote .glide-hold button').last()
-  if (await plus.isEnabled()) await plus.press('Space')
-  assert.equal(await countOpen(), 2)
+  await plus.press('Space', { delay: 80 })
+  await win.waitForFunction(async () => !(await window.pulse.valveBalance()).pending)
+  assert.equal(await countOpen(), 3)
+  assert.equal((await balance()).count, 1)
+  assert.equal(await win.locator('.vb-strip:visible').count(), 0)
   await stop()
   await click('Settings')
   await click('Disconnect')
@@ -336,20 +349,25 @@ async function glidePilotChecks() {
   assert.equal((await balance()).count, 1)
   await tap('Tap Stroke +')
   await win.waitForTimeout(350)
-  assert.ok(!(await app.evaluate(() => globalThis.dualTest.writes.includes('valve/stroke-plus'))))
+  assert.ok(await app.evaluate(() => globalThis.dualTest.writes.includes('valve/stroke-plus')))
+  assert.equal(await win.locator('.vb-strip:visible').count(), 0)
   await tap('Tap Stroke −')
   await win.waitForTimeout(450)
-  assert.equal((await balance()).count, 0)
+  assert.equal((await balance()).count, 1)
   await tap('Inverse')
   await page.getByLabel('Glide maximum').fill('22')
   await win.waitForTimeout(450)
   assert.ok((await states()).glide.targetSpeed <= 22)
-  await tap('Pause')
-  await pilot('Resume').waitFor()
-  assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PAUSED')
-  assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PAUSED')
-  await tap('Resume')
-  await pilot('Pause').waitFor()
+  for (let i = 0; i < 4; i++) {
+    await tap('Pause')
+    await pilot('Resume').waitFor()
+    assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PAUSED')
+    assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PAUSED')
+    await tap('Resume')
+    await pilot('Pause').waitFor()
+    assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PLAYING')
+    assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PLAYING')
+  }
   await click('Dashboard')
   await click('Open Autopilot')
   await tap('Hide preview')
@@ -365,10 +383,36 @@ async function glidePilotChecks() {
   assert.ok(
     !(await app.evaluate(() => globalThis.dualTest.writes.some((x) => x.includes('upload')))),
   )
-  await click('Settings')
-  await drawer.locator('summary').click()
-  await drawer.scrollIntoViewIfNeeded()
+  // A mismatched reply must lock both directions even in paired Manual Drive.
+  await click('Manual Drive')
+  await click('Start both')
+  const hold = win.locator('.pair-valves .plus')
+  await win.waitForFunction(() => document.querySelector('.pair-valves .plus')?.disabled === false)
+  await app.evaluate(() => {
+    globalThis.dualTest.unconfirmedOpen = true
+  })
+  await hold.press('Space', { delay: 100 })
+  const review = win.getByRole('button', { name: /Review reset/ })
+  await review.waitFor()
+  await review.click()
+  const reset = drawer.getByRole('button', { name: 'Reset live balance' })
+  await reset.waitFor()
+  await win.waitForFunction(() => {
+    const el = document.querySelector('[data-valve="reset"]')
+    return (
+      el?.getAnimations().length &&
+      el.getBoundingClientRect().top > 0 &&
+      el.getBoundingClientRect().bottom <= window.innerHeight
+    )
+  })
+  assert.equal((await balance()).uncertain, true)
   await snap('stroke-limits')
+  assert.equal(await reset.evaluate((el) => document.activeElement === el), true)
+  await reset.click()
+  assert.equal((await balance()).uncertain, true)
+  await click('Confirm reset')
+  await win.waitForFunction(async () => !(await window.pulse.valveBalance()).uncertain)
+  assert.equal((await balance()).count, 0)
   assert.deepEqual(errors, [])
   console.log(
     'PASS: Glide and paired Autopilot, live and simulated limits, handoff, hardware stop, profiles and valve pulses',

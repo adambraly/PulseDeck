@@ -110,7 +110,7 @@ export function GlideRemote({
       !d.balance.simulate(
         side,
         program === 'off' ? 0 : pulses[program].width,
-        program === 'off',
+        program === 'off' ? 'hold' : 'manual-pulse',
         complete,
       )
     )
@@ -230,7 +230,11 @@ export function GlideRemote({
           <button
             key={side}
             aria-pressed={pressed?.side === side}
-            disabled={!ready || (!!pressed && (pressed.side !== side || pressed.source === 'auto'))}
+            disabled={
+              !ready ||
+              d.balanceState?.uncertain ||
+              (!!pressed && (pressed.side !== side || pressed.source === 'auto'))
+            }
             onContextMenu={(e) => e.preventDefault()}
             onPointerDown={(e) => {
               if (e.button !== 0 || !e.isPrimary || current.current) return
