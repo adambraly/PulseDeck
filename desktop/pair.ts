@@ -683,7 +683,8 @@ export class PairController {
       )
       await Promise.all(changed.map((m) => this[m].drive(commands[m])))
       check(ticket === this.revision, 'Paired edit cancelled.')
-      this.values = { ...v }
+      // A valve-only edit may have arrived while the speed commands were in flight.
+      this.values = { ...v, pilot: this.values.pilot }
       this.send()
     } catch (error) {
       if (ticket === this.revision) await this.stop('An adjustment failed. Check both devices.')
@@ -691,6 +692,13 @@ export class PairController {
     } finally {
       this.changing = false
     }
+  }
+  updatePilotValves(program: NonNullable<PairValues['pilot']>) {
+    if (!this.values?.pilot || this.phase !== 'running')
+      throw Error('Start paired Autopilot first.')
+    this.glide.updatePilotValves(program)
+    this.values = { ...this.values, pilot: { ...program } }
+    this.send()
   }
   async pilotPulse(side: Stroke, manual: boolean) {
     if (!this.values?.pilot || this.phase !== 'running' || this.holding || this.changing)

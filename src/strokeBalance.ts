@@ -28,6 +28,9 @@ export function valveLimits(x: ValveLimits): ValveLimits {
 // Only automated standalone playback shares the rolling fit balance.
 // A hold can be renewed, whereas a pulse must fit its whole requested width.
 export type ValveAction = 'solo' | 'manual-pulse' | 'paired' | 'hold'
+export function pilotAction(manual: boolean, paired: boolean): ValveAction {
+  return manual ? 'manual-pulse' : paired ? 'paired' : 'solo'
+}
 export type BalanceState = {
   limits: ValveLimits
   count: number
@@ -120,11 +123,17 @@ export class StrokeBalance {
   allows(side: Stroke, ms: number, action: ValveAction = 'solo', now = Date.now()) {
     const { reason, room, field } = allowance(this.state, side, action, now)
     if (room > 0 && (action === 'hold' || ms <= room)) return true
-    const message =
-      'Stroke ' +
-      (side === 'plus' ? '+' : '−') +
-      ' skipped · ' +
-      (reason || (field === 'maxMs' ? 'Max open time' : 'Opening exceeds remaining time'))
+    let detail = reason
+    if (!reason || reason === 'Time limit') {
+      const available =
+        field === 'maxMs'
+          ? 'Max open is ' + room + ' ms'
+          : room + ' ms left in the automatic allowance'
+      detail = Math.round(ms) + ' ms requested · ' + available
+    } else if (reason === 'Count limit') {
+      detail += ' reached (' + this.state.limits[side] + ')'
+    }
+    const message = 'Stroke ' + (side === 'plus' ? '+' : '−') + ' skipped · ' + detail
     const skippedSolo = action === 'solo'
     if (message !== this.state.message || this.state.skippedSolo !== skippedSolo)
       this.change({ message, skippedSolo, blockedBy: field })

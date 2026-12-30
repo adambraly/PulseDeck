@@ -1009,6 +1009,29 @@ test('A timing log write failure never prevents playback or either stop', async 
   for (const m of ['ultra', 'glide']) assert.equal(states[m].operationalMode, 'SYNC_SCRIPT_PAUSED')
 })
 
+test('paired valve edits take effect without restarting either motor or changing the timer', async (t) => {
+  const { pair, connect, states, log } = fake(t)
+  await connect()
+  const pilot = { cadence: 'Off', direction: 'Both', width: 300 }
+  assert.throws(() => pair.updatePilotValves(pilot))
+  await pair.start({ ...initial, pilot }, limits)
+  const before = pair.snapshot()
+  const count = log.length
+  const next = { cadence: 'Frequent', direction: 'Plus only', width: 100 }
+  pair.updatePilotValves(next)
+  assert.deepEqual(pair.snapshot().values.pilot, next)
+  assert.equal(pair.snapshot().since, before.since)
+  assert.equal(log.length, count)
+  assert.equal(await pair.pilotPulse('minus', false), false)
+  assert.equal(await pair.pilotPulse('plus', false), false)
+  await pair.edit({ ...initial, pilot: next, glide: 21 })
+  assert.equal(states.glide.targetSpeed, 21)
+  assert.equal(await pair.pilotPulse('minus', true), true)
+  assert.equal(states.glide.strokeMinusValve, false)
+  await pair.stop()
+  assert.throws(() => pair.updatePilotValves(next))
+})
+
 test('paired Autopilot and Manual Drive preserve an exhausted solo balance and respect cadence', async (t) => {
   const { pair, connect, log, states } = fake(t)
   await connect()

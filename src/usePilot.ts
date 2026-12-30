@@ -84,6 +84,11 @@ export function usePilot(
       limits,
       glideCap,
     )
+    if (
+      active &&
+      (current.cadence !== settings.cadence || current.direction !== settings.direction)
+    )
+      setFlight((f) => f && { ...f, pulseOrigin: time })
     patch({ [field]: { current, profiles: saved, hidePreview: hidden } })
   }
   function chooseOpening(opening: Opening) {

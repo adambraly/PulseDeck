@@ -187,7 +187,13 @@ export function pilotLibrary(value?: PilotLibrary): PilotLibrary | undefined {
     }
   return { current: fitPilot(value.current), profiles, hidePreview: value.hidePreview === true }
 }
-export type Course = { seed: number; round: number; since: number; overrideAt?: number }
+export type Course = {
+  seed: number
+  round: number
+  since: number
+  pulseOrigin?: number
+  overrideAt?: number
+}
 export type Target = Pick<MotorDrive, 'speed' | 'low' | 'high'> & { glideSpeed?: number }
 export type PilotStep = Target & { name: string; ms: number }
 export type Flight = Course & { seconds: number; applied: Target }
@@ -342,12 +348,13 @@ export function withGlide(
   const interval = cadenceMs[p.cadence]
   const cues: { at: number; side: 'minus' | 'plus' }[] = []
   if (mode !== 'ultra' && interval && !view.override) {
+    const origin = c.pulseOrigin ?? 0
     for (
-      let n = Math.floor(c.since / interval) + 1;
-      n * interval + p.width <= Math.min(c.since + block.ms, end || Infinity);
+      let n = Math.max(1, Math.floor((c.since - origin) / interval) + 1);
+      origin + n * interval + p.width <= Math.min(c.since + block.ms, end || Infinity);
       n++
     )
-      cues.push({ at: n * interval - c.since, side: pulseSide(p, n) })
+      cues.push({ at: origin + n * interval - c.since, side: pulseSide(p, n) })
   }
   if (mode === 'paired') {
     const rng = randomStream(c.seed ^ Math.imul(c.round + 1, 0x27d4eb2d))

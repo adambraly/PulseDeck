@@ -22,6 +22,7 @@ import {
 import { choices, every, fitPilot, region, openers, type Opening } from './autopilot.ts'
 import { clock, clamp } from './engine.ts'
 import type { Deck } from './useDeck.ts'
+import { strokeName } from './glide.ts'
 import { cadenceMs } from './strokeBalance.ts'
 import { Dual, Modal, Range, Switch } from './ui.tsx'
 import './autopilot.css'
@@ -320,8 +321,11 @@ export function Autopilot({ d }: { d: Deck }) {
             <button
               key={option}
               aria-pressed={p[key] === option}
-              disabled={locked || (active && (key === 'direction' || key === 'cadence'))}
-              onClick={() => change({ [key]: option })}
+              disabled={locked}
+              onClick={() => {
+                if (key === 'direction' || key === 'cadence') d.changePilotValves({ [key]: option })
+                else change({ [key]: option })
+              }}
             >
               {option}
             </button>
@@ -338,7 +342,7 @@ export function Autopilot({ d }: { d: Deck }) {
         'cadence',
         'Automatic pulses',
         p.cadence === 'Off'
-          ? 'Only your taps can request an opening.'
+          ? 'Use Stroke − or Stroke + for one manual pulse.'
           : 'Request a pulse every ' + cadenceMs[p.cadence] / 1000 + ' seconds when ready.',
       )}
       {p.cadence !== 'Off' &&
@@ -356,12 +360,12 @@ export function Autopilot({ d }: { d: Deck }) {
         step={50}
         unit=" ms"
         value={p.width}
-        disabled={locked || active}
-        on={(width) => change({ width })}
+        disabled={locked}
+        on={(width) => d.changePilotValves({ width })}
       />
       <small>
-        Set before starting. A tap pauses automation. The graph shows planned requests. Busy or
-        limited openings are skipped.
+        Adjust these settings while running. Each manual press sends one pulse and pauses automatic
+        pulses. Length changes apply to the next pulse.
       </small>
     </div>
   )
@@ -583,13 +587,15 @@ export function Autopilot({ d }: { d: Deck }) {
               <button
                 key={side}
                 className={'secondary vb-' + side}
+                aria-busy={running && d.balanceState?.pending === side}
+                title={strokeName(side) + ' · One manual pulse for ' + p.width + ' ms'}
                 disabled={!running || d.pulsing || a.waiting || locked || d.balanceState?.uncertain}
                 onClick={() => {
                   if (p.cadence !== 'Off') d.mutePulses(true)
                   void d.triggerPilot(side)
                 }}
               >
-                Tap Stroke {side === 'minus' ? '−' : '+'}
+                {strokeName(side)}
               </button>
             ))}
             {running && p.cadence !== 'Off' && (
@@ -601,9 +607,13 @@ export function Autopilot({ d }: { d: Deck }) {
                 {d.mutedPulses ? 'Resume pulses' : 'Pause pulses'}
               </button>
             )}
-            <small>
-              {paired ? (a.hidden ? p.coordination : view.coordination) + ' · ' : ''}
-              {p.width} ms per tap ·{' '}
+            <small role="status">
+              {running && d.balanceState?.pending
+                ? strokeName(d.balanceState.pending) + ' requested · '
+                : paired
+                  ? (a.hidden ? p.coordination : view.coordination) + ' · '
+                  : ''}
+              {p.width} ms per press ·{' '}
               {override || d.mutedPulses || p.cadence === 'Off'
                 ? 'Auto valves off'
                 : p.direction + ' every ' + cadenceMs[p.cadence] / 1000 + 's'}

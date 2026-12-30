@@ -97,7 +97,9 @@ Use **Profiles** while idle to save or load the settings for each setup. A profi
 
 Automatic pulses default to **Off**. Choose **Occasional** (12 seconds), **Regular** (9 seconds) or **Frequent** (6 seconds). Select **Minus only**, **Plus only** or **Both**. With **Both**, pulses alternate starting with Stroke −. **Pulse length** sets the requested duration for automatic openings and manual taps, from 100 to 1,000 ms.
 
-A tap pauses automatic pulses until you choose **Resume pulses**. PulseDeck skips a pulse if the controller is busy, the cue is late or the opening would exceed your [stroke limits](#vacuglide-stroke-limits). The valve lanes show planned requests.
+Change frequency, direction and pulse length while Autopilot runs. A new frequency or direction starts a fresh interval. Changing length takes effect on the next pulse. **Off** cancels future automatic pulses while the motor pattern continues.
+
+**Stroke −** and **Stroke +** each request one manual pulse at the selected length, even with automatic pulses off. A manual press pauses automatic pulses until you choose **Resume pulses** or change frequency. The [rolling limits](#vacuglide-stroke-limits) apply only to automatic requests in standalone playback. Busy or late cues are skipped. The graph shows planned requests.
 
 For a pair, set each motor’s speed range independently. Choose **Follow** for parallel changes, **Inverse** for opposing changes or **Staggered** for a one-step delay. **Independent** selects a separate Glide speed at each step. **Dynamic** rotates between these choices across patterns. Recovery brings Glide to its minimum. Valve requests follow the selected interval independently of Ultra position. **Pause** and **Stop** apply to both devices.
 
@@ -111,7 +113,7 @@ Set speed from zero to the configured limit. Zero ends a Manual Drive run. Hold 
 
 Open **Settings → VacuGlide stroke limits** with Glide or the pair selected. **Standalone VacuGlide Autopilot, Studio and Media Center** share two balances. One tracks the net number of confirmed openings. The other tracks net requested open time. Each limit allows 300 ms per count.
 
-**Manual Drive** (including its automatic pulses) and **all paired modes** ignore those two balances and leave them unchanged. Returning to standalone playback restores the same allowance.
+**Manual Drive** (including its automatic pulses), **manual Autopilot presses** and **all paired modes** ignore those two balances and leave them unchanged. Returning to standalone playback restores the same allowance.
 
 | Direction | Default count limit | Default net time limit |
 | --- | ---: | ---: |
@@ -147,7 +149,7 @@ In single-device Manual Drive, expand **Vacuum automation**. Select a direction 
 | Medium | 400 ms | 9 s |
 | High | 500 ms | 6 s |
 
-A manual hold, leaving Manual Drive or losing focus turns automation off and requests valve closure. The motor can keep running. **Stop** requests a motor stop and checks both valves. A busy controller skips the pulse.
+Changing screens, minimizing PulseDeck or switching apps keeps scheduled pulses running. A manual hold turns automation off. Releasing the button, leaving the controls or losing focus ends a manual hold. **Stop** requests a motor stop and checks both valves. A busy controller skips the pulse.
 
 These timings come from the [community VacuGlide remote](https://github.com/driftsyncone/vacuglide-panel/blob/main/src/control.cpp). The manufacturer’s online preset timings and directions are unverified. PulseDeck defaults to Stroke −. [Autopilot](#glide-pulses-and-paired-coordination) has its own pulse settings.
 

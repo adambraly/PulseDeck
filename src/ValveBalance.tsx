@@ -16,15 +16,18 @@ const signed = (n: number) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '
 export function BalanceStrip({ d, compact = false }: { d: Deck; compact?: boolean }) {
   const state = d.balanceState
   const solo = !d.pair.engaged && !d.pairSetup && !d.drivePlaying && (d.page !== 6 || !!d.owner)
+  const autopilot = d.owner === 'autopilot' || (!d.owner && d.page === 7)
+  const showBalance = solo && !(autopilot && d.pilot.settings.cadence === 'Off')
   const [, refresh] = useState(0)
   useEffect(() => {
-    if (!solo || !state || !(state.limits.gapMs || state.limits.perMinute)) return
+    if (!showBalance || !state || !(state.limits.gapMs || state.limits.perMinute)) return
     const timer = setInterval(() => refresh((v) => v + 1), 500)
     return () => clearInterval(timer)
-  }, [state, solo])
+  }, [state, showBalance])
   if (!state) return null
   const { count, ms, pending, uncertain, limits } = state
-  const skipped = state.message && state.skippedSolo === solo && !pending
+  const skipped =
+    state.message && !pending && (state.skippedSolo ? showBalance : !solo || autopilot)
   const reveal = (field: keyof ValveLimits | 'reset' | 'limits') => {
     d.balance.setTarget({ field })
     if (d.page !== 5) d.go(5)
@@ -42,7 +45,7 @@ export function BalanceStrip({ d, compact = false }: { d: Deck; compact?: boolea
       <b>{uncertain ? 'Review reset' : 'Review limits'} →</b>
     </button>
   )
-  if (uncertain || !solo)
+  if (uncertain || !showBalance)
     return warning ? (
       <div className={'vb-strip vb-warning' + (compact ? ' compact' : '')} role="status">
         {warning}
@@ -71,7 +74,7 @@ export function BalanceStrip({ d, compact = false }: { d: Deck; compact?: boolea
     <div className={'vb-strip' + (compact ? ' compact' : '')} role="status">
       <b>
         <Wind size={16} />
-        {compact ? 'Balance' : d.liveGlide ? 'Stroke balance' : 'Simulated balance'}
+        {compact ? 'Balance' : d.liveGlide ? 'Auto balance' : 'Simulated auto balance'}
       </b>
       <strong>
         {signed(count)} <i /> {signed(ms)} ms
@@ -178,9 +181,9 @@ function ValveEditor({ d, state }: { d: Deck; state: BalanceState }) {
           <ChevronDown size={16} />
         </summary>
         <p>
-          <b>Manual Drive and paired runs skip the rolling limits.</b> Solo Autopilot, Studio and
-          Media Center track count and open time separately ({unitMs} ms per count). Opposite
-          openings offset one count and their own duration.
+          <b>Manual presses, Manual Drive and paired runs skip the rolling limits.</b> Automatic
+          pulses in solo Autopilot, Studio and Media Center track count and time separately (
+          {unitMs} ms per count). Opposite openings offset one count and their own duration.
         </p>
         <div className="vb-fields">
           {field(

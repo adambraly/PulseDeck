@@ -33,6 +33,10 @@ test('each opposite opening offsets one count and only its own duration, across 
   assert.equal(next.state.ms, 800)
   assert.equal(allowance(next.state, 'plus').room, 100)
   assert.equal(next.begin('plus', 300), undefined)
+  assert.equal(
+    next.state.message,
+    'Stroke + skipped · 300 ms requested · 100 ms left in the automatic allowance',
+  )
   charge(next, 'plus', 100)
   assert.equal(next.state.count, 3)
   assert.equal(next.state.ms, 900)
@@ -74,6 +78,7 @@ test('disabled directions, per-opening caps, gaps and rate limits still apply ev
     assert.equal(l.begin('plus', 1, action), undefined)
   assert.equal(l.begin('minus', 401, 'paired'), undefined)
   assert.equal(l.state.blockedBy, 'maxMs')
+  assert.match(l.state.message, /401 ms requested · Max open is 400 ms/)
   const h = l.begin('minus', 1200, 'hold', 1000)
   assert.equal(h.cap, 400)
   h.finish(400, true, 1400)
@@ -145,6 +150,19 @@ test('all paired coordination modes stay within both motor limits, with no pulse
     assert.equal(f.cues.length, 0)
   }
 })
+test('a live frequency change starts one interval from the edit and preserves alternating cues', () => {
+  const c = { ...newCourse(442), pulseOrigin: 5650 }
+  const p = fitPilot(
+    { cadence: 'Frequent', direction: 'Both', width: 400, opening: 'Gradual build' },
+    defaults,
+  )
+  const view = withGlide(pilotView(p, defaults, c, 5650), 'glide', p, c, 5650, 30000)
+  assert.deepEqual(view.cues.slice(0, 2), [
+    { at: 11650, side: 'minus' },
+    { at: 17650, side: 'plus' },
+  ])
+})
+
 test('Glide Autopilot needs separate approval for direction, length and cadence', () => {
   const preset = pilotProgram(fitPilot({ cadence: 'Regular' }, defaults))
   const cmd = { speed: 22, seconds: 600, low: 0, high: 100, glidePilot: preset }

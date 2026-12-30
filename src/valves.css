@@ -177,6 +177,11 @@
 .ap-more button {
   min-height: 34px;
 }
+.ap-more button[aria-busy='true'] {
+  opacity: 1;
+  border-color: currentColor;
+  background: #ffffff12;
+}
 .ap-more small {
   margin-left: auto;
 }

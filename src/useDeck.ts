@@ -1,7 +1,7 @@
 import { useBalance, useSimulatedWindows, type BalanceApi } from './useBalance.ts'
 import { pilotProgram } from './autopilot.ts'
-import { cadenceMs, pulseSide } from './strokeBalance.ts'
-import { valveWindows } from './glide.ts'
+import { cadenceMs, pulseSide, pilotAction, type ValveProgram } from './strokeBalance.ts'
+import { strokeName, valveWindows } from './glide.ts'
 import { usePilot } from './usePilot.ts'
 import { usePairProject } from './usePairProject.ts'
 import type { Stroke, Automation, PulseSetting } from './glide.ts'
@@ -581,6 +581,20 @@ export function useDeck() {
       setUpdating(false)
     }
   }
+  function changePilotValves(delta: Partial<ValveProgram>) {
+    if (pilotMode === 'ultra' || u.busy || warning || pair.fault) return
+    const program = { ...pilotProgram(pilot.settings), ...delta }
+    if (program.cadence !== pilot.settings.cadence) mutePulses(false)
+    if (pilot.running && liveGlide) {
+      const ticket = u.epoch
+      void api.pilotValves(program).catch(async (e) => {
+        if (ticket !== u.epoch || u.owner !== 'autopilot') return
+        await stop()
+        fail(e)
+      })
+    }
+    pilot.change(program)
+  }
   async function triggerPilot(side: Stroke, manual = true) {
     if (
       u.owner !== 'autopilot' ||
@@ -597,11 +611,19 @@ export function useDeck() {
     u.updating = true
     setPulsing(true)
     try {
-      if (liveGlide) await api.pilotPulse(side, manual)
-      else
+      if (liveGlide) {
+        const sent = await api.pilotPulse(side, manual)
+        if (!sent && manual && ticket === u.epoch)
+          note(strokeName(side) + ' skipped. Check valve status and timing limits.')
+      } else
         await new Promise<void>((resolve) => {
           if (
-            !balance.simulate(side, pilot.settings.width, pair.engaged ? 'paired' : 'solo', resolve)
+            !balance.simulate(
+              side,
+              pilot.settings.width,
+              pilotAction(manual, pair.engaged),
+              resolve,
+            )
           )
             resolve()
         })
@@ -623,9 +645,10 @@ export function useDeck() {
     }
     const interval = cadenceMs[pilot.settings.cadence]
     if (!interval) return
-    const index = Math.floor(pilot.at / interval)
-    const due = index * interval
-    if (!due || due <= lastPulse.current) return
+    const origin = pilot.course.pulseOrigin ?? 0
+    const index = Math.floor((pilot.at - origin) / interval)
+    const due = origin + index * interval
+    if (index < 1 || due <= lastPulse.current) return
     if (pilot.at - due >= 350 || mutedPulses || pilot.view.override || u.busy || pulsing) {
       lastPulse.current = due
       return
@@ -1159,6 +1182,7 @@ export function useDeck() {
     pilotAvailable,
     pilotBlocked,
     triggerPilot,
+    changePilotValves,
     pulsing,
     mutedPulses: pilot.active && mutedPulses,
     mutePulses,

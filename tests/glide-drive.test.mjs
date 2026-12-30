@@ -180,6 +180,66 @@ test('both pulse directions close on schedule in the main process without render
   await c.stop()
 })
 
+test('Autopilot manual presses work with 122 ms of automatic time left and Off selected', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { controller: c, state, writes } = await remote(t)
+  const plan = { cadence: 'Frequent', direction: 'Minus only', width: 1000 }
+  assert.throws(() => c.updatePilotValves(plan))
+  c.device.events = true
+  for (const ms of [300, 300, 300, 478]) c.balance.begin('minus', ms).finish(ms, true)
+  await c.drive({ ...drive, glidePilot: plan }, defaults)
+  assert.equal(await c.pilotPulse('minus', false), false)
+  assert.match(
+    c.balance.state.message,
+    /1000 ms requested · 122 ms left in the automatic allowance/,
+  )
+  const off = { ...plan, cadence: 'Off' }
+  c.updatePilotValves(off)
+  assert.throws(() => c.updatePilotValves({ ...plan, width: 1001 }))
+  assert.equal(await c.pilotPulse('minus', false), false)
+  for (const side of ['minus', 'plus']) {
+    const opening = c.pilotPulse(side, true)
+    await tick()
+    c.releaseManualHold()
+    t.mock.timers.tick(999)
+    assert.equal(side === 'minus' ? state.strokeMinusValve : state.strokePlusValve, true)
+    t.mock.timers.tick(1)
+    assert.equal(await opening, true)
+    assert.equal(state.strokePlusValve || state.strokeMinusValve, false)
+  }
+  assert.equal(c.balance.state.count, -4)
+  assert.equal(c.balance.state.ms, -1378)
+  assert.equal(writes.filter(([r]) => r === 'target-speed').length, 1)
+  await c.stop()
+})
+test('live edits and focus changes preserve the deadline of a pulse in progress', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { controller: c, state } = await remote(t)
+  c.device.events = true
+  const program = { cadence: 'Regular', direction: 'Both', width: 300 }
+  await c.drive({ ...drive, glidePilot: program }, defaults)
+  const first = c.pilotPulse('minus', false)
+  await tick()
+  t.mock.timers.tick(100)
+  c.releaseManualHold()
+  c.updatePilotValves({ cadence: 'Off', direction: 'Plus only', width: 750 })
+  t.mock.timers.tick(199)
+  assert.equal(state.strokeMinusValve, true)
+  t.mock.timers.tick(1)
+  assert.equal(await first, true)
+  assert.equal(state.strokeMinusValve, false)
+  assert.equal(await c.pilotPulse('plus', false), false)
+  const second = c.pilotPulse('plus', true)
+  await tick()
+  t.mock.timers.tick(749)
+  assert.equal(state.strokePlusValve, true)
+  t.mock.timers.tick(1)
+  assert.equal(await second, true)
+  assert.equal(state.strokePlusValve, false)
+  assert.equal(c.balance.state.count, -1)
+  await c.stop()
+})
+
 test('a motor change outside the app is stopped instead of overwritten', async (t) => {
   const { controller: c, state, writes } = await remote(t)
   await c.drive(drive, defaults)

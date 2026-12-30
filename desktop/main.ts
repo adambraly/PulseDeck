@@ -17,7 +17,13 @@ import { checkLength, compilePlayback } from '../src/sync.ts'
 import { pulseLabel, type Stroke, type Automation } from '../src/glide.ts'
 import { hasValves } from '../src/profiles.ts'
 import { strokeName, ruleLabel } from '../src/glide.ts'
-import { StrokeBalance, programKey, programLabel, type ValveLimits } from '../src/strokeBalance.ts'
+import {
+  StrokeBalance,
+  programKey,
+  programLabel,
+  type ValveProgram,
+  type ValveLimits,
+} from '../src/strokeBalance.ts'
 import { valves } from '../src/glide.ts'
 import { pilotLibrary } from '../src/autopilot.ts'
 import { Controller } from './controller.ts'
@@ -200,6 +206,12 @@ async function init() {
     }
     return ledger.state
   })
+  handle('pilot-valves', (program: ValveProgram) => {
+    if (closing || linking || confirming || Date.now() - lastBeat > 5000 || (!pair && !controller))
+      throw Error('Valve controls unavailable.')
+    if (pair) pair.updatePilotValves(program)
+    else controller!.updatePilotValves(program)
+  })
   handle('pilot-pulse', async (side: Stroke, manual = false) => {
     if (closing || linking || confirming || Date.now() - lastBeat > 5000) return false
     return pair
@@ -250,8 +262,8 @@ async function init() {
   win.webContents.on('render-process-gone', () => void shutdown())
   win.on('unresponsive', stopNow)
   win.on('blur', () => {
-    controller?.releaseStroke()
-    pair?.glide.releaseStroke()
+    controller?.releaseManualHold()
+    pair?.glide.releaseManualHold()
   })
   ipcMain.on('stroke-held', (e) => {
     if (e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame) {
@@ -749,7 +761,8 @@ async function init() {
             values.glide +
             '% speed · ' +
             (values.pilot
-              ? programLabel(values.pilot) + ' · Automatic speed changes'
+              ? programLabel(values.pilot) +
+                ' · Automatic speed changes. You can adjust either valve live (100–1000 ms per press or every 6–12 seconds).'
               : 'Manual valve buttons') +
             '\n' +
             (values.seconds
@@ -910,7 +923,9 @@ async function init() {
       const pump = 'targetInHg' in drive
       const scope = boundsFor(c.model, limits, { drive })
       const automation = glidePilot
-        ? 'Autopilot · Automatic speed changes · ' + programLabel(glidePilot)
+        ? 'Autopilot · Automatic speed changes · ' +
+          programLabel(glidePilot) +
+          '. You can adjust either valve live (100–1000 ms per press or every 6–12 seconds)'
         : !pump && drive.automation
           ? pulseLabel(drive.automation)
           : 'Off'

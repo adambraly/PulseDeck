@@ -38,7 +38,7 @@ export function GlideRemote({
   const [checking, setChecking] = useState(false)
   const locked = checking || d.busy || !!d.warning
   const visible = d.page === 6 && !d.dialog
-  const ready = run && !locked && !waiting && visible
+  const ready = run && !locked && !waiting && !d.balanceState?.uncertain
   const live = !!d.device
   const timing = level === 'off' ? null : pulses[level]
   const program: PulseSetting | undefined = level === 'off' ? undefined : { level, side: direction }
@@ -68,7 +68,7 @@ export function GlideRemote({
     setLevel(next)
   }
   function start(side: Stroke, source: string, program: Automation = 'off') {
-    if (!ready || current.current) return
+    if (!ready || current.current || (source !== 'auto' && !visible)) return
     if (source !== 'auto') setLevel('off')
     let ended = false
     let timer: number | undefined
@@ -117,36 +117,38 @@ export function GlideRemote({
       complete()
   }
 
+  // Timed pulses belong to the running drive. A manual hold requires a
+  // visible control so we never depend on receiving a lost pointer/key up.
   trigger.current = () => {
-    if (level !== 'off' && !document.hidden) start(direction, 'auto', level)
+    if (level !== 'off') start(direction, 'auto', level)
   }
   useEffect(() => {
-    if (!run || !timing || locked || !visible) return
+    if (!run || !timing || locked) return
     const timer = window.setInterval(() => trigger.current(), timing.interval)
     return () => clearInterval(timer)
-  }, [run, timing, direction, locked, visible])
+  }, [run, timing, direction, locked])
   useEffect(() => {
-    if (!run || !visible) {
+    if (!run) {
       release()
       setLevel('off')
     }
-    if (!run) return
-    function cancel() {
-      release()
-      setLevel('off')
+    return () => release()
+  }, [run])
+  useEffect(() => {
+    function releaseHold() {
+      if (current.current?.source !== 'auto') release()
     }
     function visibility() {
-      if (document.hidden) cancel()
+      if (document.hidden) releaseHold()
     }
-    window.addEventListener('blur', cancel)
+    if (!visible) releaseHold()
+    window.addEventListener('blur', releaseHold)
     document.addEventListener('visibilitychange', visibility)
     return () => {
-      window.removeEventListener('blur', cancel)
+      window.removeEventListener('blur', releaseHold)
       document.removeEventListener('visibilitychange', visibility)
-      release()
     }
-  }, [run, visible])
-  useEffect(() => () => release(), [])
+  }, [visible])
 
   const status = d.warning
     ? 'Check device'
@@ -221,8 +223,8 @@ export function GlideRemote({
           {program
             ? pulseLabel(program) + ' while running.'
             : 'Choose a level to pulse the selected valve during a run.'}{' '}
-          Timing is approximate. A manual hold, switching screens or losing focus turns automation
-          off.
+          Pulses continue when you switch screens or apps. Holding a stroke button turns automation
+          off. Timing is approximate.
         </small>
       </details>
       <div className="glide-hold" role="group" aria-label="Adjust stroke length">
@@ -232,7 +234,7 @@ export function GlideRemote({
             aria-pressed={pressed?.side === side}
             disabled={
               !ready ||
-              d.balanceState?.uncertain ||
+              !visible ||
               (!!pressed && (pressed.side !== side || pressed.source === 'auto'))
             }
             onContextMenu={(e) => e.preventDefault()}

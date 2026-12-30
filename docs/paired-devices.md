@@ -13,7 +13,7 @@ Choose **Pair two devices** at the top of **Settings** or in the device menu bes
 
 ## Paired Autopilot
 
-Choose **Autopilot** after pairing. Preview a starting pattern, select each motor’s speed range and choose Follow, Inverse, Staggered, Independent or Dynamic. Set optional Glide pulses before starting. A tap pauses automatic pulses. **Finisher** holds both selected maximum speeds and suspends automatic pulses. Both motors receive separate commands. The pattern runs locally without Studio script uploads or script clock comparisons.
+Choose **Autopilot** after pairing. Preview a starting pattern, select each motor’s speed range and choose Follow, Inverse, Staggered, Independent or Dynamic. Adjust Glide pulse frequency, direction and length before or during playback. **Stroke −** and **Stroke +** each request one manual pulse and pause automatic pulses. **Finisher** holds both selected maximum speeds and suspends automatic pulses. Both motors receive separate commands. The pattern runs locally without Studio script uploads or script clock comparisons.
 
 [Autopilot controls](../README.md#autopilot) describe the speed relationships. Paired runs ignore the [solo stroke balance](user-guide.md#vacuglide-stroke-limits) and leave it unchanged. Disabled directions, individual opening and rate settings, project rules and the lock after an unconfirmed command still apply. Select **Review reset** on the warning to find the reset control.
 

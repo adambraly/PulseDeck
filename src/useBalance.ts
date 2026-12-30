@@ -5,11 +5,13 @@ import {
   type BalanceState,
   type ValveAction,
   type ValveLimits,
+  type ValveProgram,
 } from './strokeBalance.ts'
 
 export type BalanceApi = {
   valveBalance: (limits?: ValveLimits, reset?: boolean) => Promise<BalanceState>
   watchBalance: (fn: (state: BalanceState) => void) => void
+  pilotValves: (program: ValveProgram) => Promise<void>
   pilotPulse: (side: Stroke, manual: boolean) => Promise<boolean>
 }
 

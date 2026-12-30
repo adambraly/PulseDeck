@@ -216,6 +216,17 @@ async function mockPair() {
     }
   })
 }
+const balance = () => win.evaluate(() => window.pulse.valveBalance())
+async function waitForBalance(matches, timeout = 4000) {
+  const end = Date.now() + timeout
+  let state
+  do {
+    state = await balance()
+    if (matches(state)) return state
+    await win.waitForTimeout(30)
+  } while (Date.now() < end)
+  throw Error('Mock valve state timeout: ' + JSON.stringify(state))
+}
 async function glidePilotChecks() {
   const page = win.locator('.autopilot')
   const button = (name) => win.getByRole('button', { name, exact: true }).first()
@@ -226,7 +237,6 @@ async function glidePilotChecks() {
     await page.waitFor()
   }
   const stop = () => win.locator('header .stop').click()
-  const balance = () => win.evaluate(() => window.pulse.valveBalance())
   const checkFits = async () =>
     assert.ok(await win.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
   const drawer = win.locator('.vb-settings')
@@ -243,10 +253,19 @@ async function glidePilotChecks() {
   await tap('Both')
   await win.locator('main').evaluate((m) => (m.scrollTop = 0))
   await snap('glide-autopilot-demo')
+  const width = page.getByRole('slider', { name: 'Pulse length' })
+  const cadence = (name) =>
+    page
+      .getByRole('group', { name: 'Automatic pulses' })
+      .getByRole('button', { name, exact: true })
+      .click()
   await tap('Start simulation')
-  await tap('Tap Stroke +')
-  await win.waitForTimeout(400)
-  await win.locator('.vb-strip strong').filter({ hasText: '+1' }).waitFor()
+  await width.fill('1000')
+  await tap('Stroke +')
+  await page.getByText(/Stroke \+ requested/).waitFor()
+  await win.waitForTimeout(1050)
+  await win.locator('.vb-strip strong').filter({ hasText: '0 ms' }).waitFor()
+  await width.fill('300')
   assert.equal((await balance()).count, 0)
   await stop()
   await click('Settings')
@@ -256,33 +275,54 @@ async function glidePilotChecks() {
   await button('Disconnect').waitFor()
   await open()
   await tap('Abrupt')
+  await tap('Plus only')
   await tap('Start Autopilot')
   await pilot('Pause').waitFor()
-  await win.locator('.vb-strip strong').filter({ hasText: '−1' }).waitFor({ timeout: 9800 })
+  await win.locator('.vb-strip strong').filter({ hasText: '+1' }).waitFor({ timeout: 9800 })
   await snap('autopilot-glide')
   await tap('Pause')
   await pilot('Resume').waitFor()
   await tap('Resume')
   await pilot('Pause').waitFor()
-  for (const expected of [0, 1, 1]) {
-    await tap('Tap Stroke +')
-    await win.waitForTimeout(420)
-    assert.equal((await balance()).count, expected)
-  }
   const countOpen = () =>
     app.evaluate(
       () =>
         globalThis.glideTest.writes.filter(([r, b]) => r === 'valve/stroke-plus' && b.valveState)
           .length,
     )
-  assert.equal(await countOpen(), 2)
-  await win.getByRole('button', { name: /Count limit.*Review limits/ }).click()
+  await win.getByRole('button', { name: /Count limit.*Review limits/ }).click({ timeout: 10500 })
+  assert.equal(await countOpen(), 1)
   await win.waitForFunction(
     () => document.querySelector('[data-valve="plus"]:disabled')?.getAnimations().length > 0,
   )
   assert.equal((await balance()).count, 1)
   await open()
   await pilot('Pause').waitFor()
+  await cadence('Off')
+  await width.fill('1000')
+  await win.locator('.vb-strip:visible').waitFor({ state: 'hidden' })
+  for (const [label, valve] of [
+    ['Stroke −', 'strokeMinusValve'],
+    ['Stroke +', 'strokePlusValve'],
+  ]) {
+    await tap(label)
+    await page.getByText(label + ' requested', { exact: false }).waitFor()
+    await win.waitForTimeout(450)
+    assert.ok(await app.evaluate((_, key) => globalThis.glideTest.state[key], valve))
+    await waitForBalance((s) => !s.pending)
+    assert.equal((await balance()).count, 1)
+  }
+  assert.equal(await countOpen(), 2)
+  await cadence('Frequent')
+  await tap('Minus only')
+  await width.fill('200')
+  await win.locator('.vb-strip strong').filter({ hasText: '+1' }).waitFor()
+  await waitForBalance((s) => s.count === 0, 9500)
+  assert.equal((await balance()).ms, 100)
+  assert.equal(
+    await app.evaluate(() => globalThis.glideTest.state.operationalMode),
+    'TARGET_SPEED_PLAYING',
+  )
   await stop()
   await pilot('Start Autopilot').waitFor()
   await click('Manual Drive')
@@ -290,9 +330,9 @@ async function glidePilotChecks() {
   await button('End run').waitFor()
   const plus = win.locator('.glide-remote .glide-hold button').last()
   await plus.press('Space', { delay: 80 })
-  await win.waitForFunction(async () => !(await window.pulse.valveBalance()).pending)
+  await waitForBalance((s) => !s.pending)
   assert.equal(await countOpen(), 3)
-  assert.equal((await balance()).count, 1)
+  assert.equal((await balance()).count, 0)
   assert.equal(await win.locator('.vb-strip:visible').count(), 0)
   await stop()
   await click('Settings')
@@ -346,14 +386,21 @@ async function glidePilotChecks() {
   assert.equal((await states()).glide.operationalMode, 'TARGET_SPEED_PLAYING')
   assert.equal((await states()).ultra.operationalMode, 'OSCILLATOR_PLAYING')
   await snap('autopilot-paired')
-  assert.equal((await balance()).count, 1)
-  await tap('Tap Stroke +')
-  await win.waitForTimeout(350)
+  assert.equal((await balance()).count, 0)
+  await cadence('Regular')
+  await tap('Minus only')
+  await width.fill('850')
+  await tap('Stroke +')
+  await win.waitForTimeout(420)
+  assert.equal((await states()).glide.strokePlusValve, true)
+  await waitForBalance((s) => !s.pending)
+  await cadence('Off')
+  await width.fill('250')
   assert.ok(await app.evaluate(() => globalThis.dualTest.writes.includes('valve/stroke-plus')))
   assert.equal(await win.locator('.vb-strip:visible').count(), 0)
-  await tap('Tap Stroke −')
+  await tap('Stroke −')
   await win.waitForTimeout(450)
-  assert.equal((await balance()).count, 1)
+  assert.equal((await balance()).count, 0)
   await tap('Inverse')
   await page.getByLabel('Glide maximum').fill('22')
   await win.waitForTimeout(450)
@@ -411,7 +458,7 @@ async function glidePilotChecks() {
   await reset.click()
   assert.equal((await balance()).uncertain, true)
   await click('Confirm reset')
-  await win.waitForFunction(async () => !(await window.pulse.valveBalance()).uncertain)
+  await waitForBalance((s) => !s.uncertain)
   assert.equal((await balance()).count, 0)
   assert.deepEqual(errors, [])
   console.log(
@@ -489,7 +536,24 @@ async function testGlide() {
   await button('High').click()
   await remote.getByText(/500 ms every 6 s/).waitFor()
   await snap('glide-remote')
-  await remote.getByText('Stroke + open').waitFor({ timeout: 8500 })
+  // Navigation and focus changes must neither cancel the schedule nor cut short a timed pulse.
+  await click('Dashboard')
+  await win.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await waitForBalance((s) => s.pending === 'plus', 8500)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('blur'))
+  await win.waitForTimeout(100)
+  assert.equal(await app.evaluate(() => globalThis.glideTest.state.strokePlusValve), true)
+  await waitForBalance((s) => !s.pending)
+  await win.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await click('Manual Drive')
+  assert.equal(await button('High').getAttribute('aria-pressed'), 'true')
   await remote.getByText('Both valves closed').waitFor()
   const writes = () => app.evaluate(() => globalThis.glideTest.writes)
   assert.deepEqual((await writes()).slice(-4), [
@@ -503,8 +567,8 @@ async function testGlide() {
   await remote.getByText('Stroke + open').waitFor()
   assert.equal(await button('Off').getAttribute('aria-pressed'), 'true')
   await win.evaluate(() => window.dispatchEvent(new Event('blur')))
-  await win.keyboard.up('Enter')
   await remote.getByText('Both valves closed').waitFor()
+  await win.keyboard.up('Enter')
   await click('Dashboard')
   await win.locator('.hero .stats').filter({ hasText: '30% speed' }).waitFor()
   await click('Manual Drive')

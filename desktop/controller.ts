@@ -36,7 +36,14 @@ const servers = new Set(
   ].map((n) => n + '.autoblowapi.com'),
 )
 type Notify = (type: string, device: Device, message?: string) => void
-import { StrokeBalance, programKey, cadenceMs, type ValveProgram } from '../src/strokeBalance.ts'
+import {
+  StrokeBalance,
+  programKey,
+  cadenceMs,
+  pilotAction,
+  type ValveAction,
+  type ValveProgram,
+} from '../src/strokeBalance.ts'
 type StrokeHold = {
   side: Stroke
   pulse: boolean
@@ -409,12 +416,6 @@ export class Controller {
   releasePairPulse() {
     if (this.groupStop && this.sequence && !this.manual && this.hold?.pulse) this.hold.release()
   }
-  // Derive the policy from the live controller, never from the visible page.
-  private get pulseAction() {
-    if (this.groupStop) return 'paired' as const
-    if (this.manual && !this.manual.glidePilot) return 'manual-pulse' as const
-    return 'solo' as const
-  }
   pairPulse(side: Stroke, width: number) {
     if (
       !this.groupStop ||
@@ -430,13 +431,13 @@ export class Controller {
       this.device.mode !== 'SYNC_SCRIPT_PLAYING' ||
       valves(this.device) !== 'closed' ||
       performance.now() >= this.deadline ||
-      !this.balance.allows(side, width, this.pulseAction) ||
+      !this.balance.allows(side, width, 'paired') ||
       !this.sequence.budget.reserve(side)
     )
       return false
     // openValve starts the close deadline on dispatch. A failed closure
     // invokes groupStop and keeps the existing unconfirmed-stop interlock.
-    void this.openValve(side, width, true).catch(() => {})
+    void this.openValve(side, width, 'paired').catch(() => {})
     return true
   }
   watch() {
@@ -621,8 +622,8 @@ export class Controller {
     const h = this.hold
     if (h && !h.pulse && !h.released) h.renew()
   }
-  releaseStroke() {
-    if (this.manual) this.hold?.release()
+  releaseManualHold() {
+    if (this.hold && !this.hold.pulse) this.hold.release()
   }
   // A sync script carries speed only. Schedule valve windows against the same
   // clock after the API confirms the script. Never replay an earlier pulse.
@@ -664,20 +665,27 @@ export class Controller {
           performance.now() < this.deadline &&
           this.device.mode === 'SYNC_SCRIPT_PLAYING' &&
           valves(this.device) === 'closed' &&
-          this.balance.allows(
-            window.side,
-            Math.max(1, Math.floor(window.end - now)),
-            this.pulseAction,
-          ) &&
+          this.balance.allows(window.side, Math.max(1, Math.floor(window.end - now)), 'solo') &&
           seq.budget.reserve(window.side)
         ) {
-          void this.openValve(window.side, Math.max(1, Math.floor(window.end - now)), true).catch(
+          void this.openValve(window.side, Math.max(1, Math.floor(window.end - now)), 'solo').catch(
             () => {},
           )
         }
       }
     }
     this.valveTimer = setTimeout(next, 0)
+  }
+  updatePilotValves(program: ValveProgram) {
+    const run = this.manual
+    if (!run?.glidePilot || !this.gliding || !this.device.events)
+      throw Error('Start Glide Autopilot first.')
+    programKey(program)
+    const previous = run.glidePilot
+    if (previous.cadence !== program.cadence || previous.direction !== program.direction)
+      run.nextPulse = performance.now() + cadenceMs[program.cadence] - 350
+    // Replace the plan without touching the motor, the run timer, or an open valve's deadline.
+    run.glidePilot = { ...program }
   }
   async pilotPulse(side: Stroke, manual: boolean) {
     const p = this.manual?.glidePilot
@@ -705,14 +713,15 @@ export class Controller {
         return false
       this.manual.nextPulse = now + cadenceMs[p.cadence] - 350
     }
-    if (!this.balance.allows(side, p.width, this.pulseAction)) return false
-    await this.openValve(side, p.width, true)
+    const action = pilotAction(manual, !!this.groupStop)
+    if (!this.balance.allows(side, p.width, action)) return false
+    await this.openValve(side, p.width, action)
     return true
   }
   async stroke(side: Stroke | null, level: Automation = 'off') {
     check(this.model === 'glide', 'Stroke controls require VacuGlide 2.')
     if (side === null) {
-      this.releaseStroke()
+      if (this.manual) this.hold?.release()
       return this.hold?.closed
     }
     check(side === 'plus' || side === 'minus', 'Invalid stroke direction.')
@@ -733,16 +742,19 @@ export class Controller {
         valves(this.device) === 'closed',
       'Wait for Manual Drive and both valves to be ready.',
     )
-    return this.openValve(side, level === 'off' ? 1200 : pulses[level].width, level !== 'off')
+    return level === 'off'
+      ? this.openValve(side, 1200, 'hold')
+      : this.openValve(side, pulses[level].width, 'manual-pulse')
   }
-  private async openValve(side: Stroke, delay: number, pulse: boolean) {
+  private async openValve(side: Stroke, delay: number, action: ValveAction) {
+    const pulse = action !== 'hold'
     const expected = (s: any) =>
       this.manual
         ? s.operationalMode === this.manualMode()
         : s.operationalMode === 'SYNC_SCRIPT_PLAYING' &&
           s.syncScriptToken === this.script &&
           !s.syncScriptLoop
-    const charge = this.balance.begin(side, delay, pulse ? this.pulseAction : 'hold')
+    const charge = this.balance.begin(side, delay, action)
     if (!charge) return
     let duration = 0
     const budget = this.sequence?.budget
